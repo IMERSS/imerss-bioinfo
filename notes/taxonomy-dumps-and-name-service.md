@@ -154,6 +154,12 @@ deployed as a further sub-flake of the galfgo-nix repository.
 - How reviewed decisions are recorded. A per-project swaps file (`taxon-swaps.csv`) already exists. The service could
   hold a shared table of reviewed resolutions instead, so that a review in one project serves all.
 - Whether to keep Wikipedia summaries, which cost one more request per taxon and appear only in some visualisations.
+  **Decided, 2026-12-03: not in the service.**
+  - **The cost:** its first live run, of the Saanich summary against an empty cache, made 2,108 Wikipedia requests,
+    against 356 to iNaturalist. That was about 8 of its 19 minutes, for summaries no job returns.
+  - **The change:** the service turns them off. A job's estimate of its remaining requests now also counts down as
+    each batch of documents is fetched; before, it stood still through that phase.
+  - **What remains:** `assignBNames.js` and `taxonAPI.js` still fetch summaries locally.
 - How the existing 71k-document cache is migrated: imported once, after which the 365-day refresh is replaced by the
   dump-driven refresh above.
 - Rank coverage beyond Tracheophyta: the bee atlases need Arthropoda too. The COL tables then grow to most of COL, about

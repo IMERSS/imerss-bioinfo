@@ -104,14 +104,15 @@ nameAssigner.make = async function (options) {
     /**
      * Ensure that records are known for taxa and all their ancestors, fetching the documents of any not in the dumps
      * @param {String[]} ids - The taxa's ids
+     * @param {Function} [onFetch] - Called after each batch of documents is fetched from the API
      * @return {Promise} A promise which resolves once the records are known, or have been found not to exist
      */
-    assigner.ensureRecords = async function (ids) {
+    assigner.ensureRecords = async function (ids, onFetch) {
         let missing = [...new Set(ids)].filter(id => !assigner.getRecord(id) && !apiRecords.has(id));
         while (missing.length > 0) {
             const docs = await client.getTaxonDocs(missing, undefined, doc => ({
                 name: doc.name, rank: doc.rank, is_active: doc.is_active, ancestry: doc.ancestry
-            }));
+            }), onFetch);
             const ancestors = [];
             docs.forEach(function (doc, id) {
                 if (doc) {
@@ -399,17 +400,18 @@ nameAssigner.make = async function (options) {
      * Get the details of taxa that a client's taxa table needs - each taxon's name, rank, active state and ancestry,
      * from the dumps where the assigner has them, and its common name and image, from its document
      * @param {String[]} ids - The taxa's ids
+     * @param {Function} [onFetch] - Called after each batch of documents is fetched from the API
      * @return {Promise<Object[]>} A promise for the details of each taxon known, holding `id`, `name`, `rank`,
      * `active`, `ancestry` (ids from the root, separated by "/"), `commonName` and `iNaturalistTaxonImage`
      */
-    assigner.details = async function (ids) {
+    assigner.details = async function (ids, onFetch) {
         await ensureSomeResolver();
         const distinct = [...new Set(ids.map(String))];
         const togo = [];
         // In chunks, well within the records remembered, so that none is forgotten before it is read
         for (let i = 0; i < distinct.length; i += nameAssigner.detailChunk) {
             const chunk = distinct.slice(i, i + nameAssigner.detailChunk);
-            await assigner.ensureRecords(chunk);
+            await assigner.ensureRecords(chunk, onFetch);
             const records = new Map(chunk.map(id => [id, assigner.getRecord(id)]).filter(([, record]) => record));
             const docs = await client.getTaxonDocs([...records.keys()], function (doc) {
                 const record = records.get(String(doc.id));
@@ -417,7 +419,7 @@ nameAssigner.make = async function (options) {
             }, doc => ({
                 preferred_common_name: doc.preferred_common_name,
                 default_photo: {medium_url: common.getPath(doc, "default_photo.medium_url")}
-            }));
+            }), onFetch);
             records.forEach(function (record, id) {
                 const doc = docs.get(id);
                 togo.push({

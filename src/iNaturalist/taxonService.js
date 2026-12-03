@@ -197,7 +197,10 @@ taxonService.make = async function (options) {
     const o = {...taxonService.defaults, ...options};
     const assigner = await nameAssigner.make({
         offline: o.offline,
-        client: {dbFile: o.cacheDb, refreshInDays: o.refreshInDays, userAgent: "api.imerss.org taxon service"}
+        // No Wikipedia summaries: a job's details do not include them, and fetching one for each new document made
+        // most of the service's requests
+        client: {dbFile: o.cacheDb, refreshInDays: o.refreshInDays, userAgent: "api.imerss.org taxon service",
+            wikipedia: false}
     });
     const jobs = new Map();
     const startedAt = new Date().toISOString();
@@ -265,7 +268,10 @@ taxonService.make = async function (options) {
             const ids = [...new Set([...job.ids, ...answered])];
             // Re-estimated, now that the ids answered are known
             job.apiRemaining = job.detailRemaining = assigner.detailRequests(ids);
-            job.taxa = await assigner.details(ids);
+            // Counted down as each batch of documents is fetched - an estimate, as ancestors' documents may be needed too
+            job.taxa = await assigner.details(ids, function () {
+                job.apiRemaining = job.detailRemaining = Math.max(0, job.detailRemaining - 1);
+            });
             job.apiRemaining = job.detailRemaining = 0;
             job.status = "done";
         } catch (e) {

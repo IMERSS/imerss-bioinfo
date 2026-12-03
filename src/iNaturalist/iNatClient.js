@@ -256,10 +256,12 @@ iNatClient.make = async function (options) {
      * name no longer agrees with the taxonomy dump - such a document is fetched again unless the client is offline
      * @param {Function} [project] - Called with each document, returning what of it is to be returned - documents are
      * large, up to 60 kB of JSON with their listings and photos, so a caller wanting many keeps only what it needs
+     * @param {Function} [onFetch] - Called after each batch of documents is fetched from the API, e.g. to count down a
+     * job's remaining requests
      * @return {Promise<Map<String, Object>>} A promise for a map of each id to its document, or what `project` kept of
      * it, or to `undefined` if there is none
      */
-    client.getTaxonDocs = async function (ids, isCurrent, project) {
+    client.getTaxonDocs = async function (ids, isCurrent, project, onFetch) {
         const keep = project ?? (doc => doc);
         const togo = new Map();
         const toFetch = [];
@@ -278,6 +280,7 @@ iNatClient.make = async function (options) {
         for (let i = 0; i < toFetch.length; i += o.batchSize) {
             const batch = toFetch.slice(i, i + o.batchSize);
             const live = await getJSON(o.apiBase + "/" + batch.join(","), limit, o.userAgent, "taxa");
+            onFetch?.();
             const byId = new Map(live.results.map(result => [String(result.id), result]));
             for (const id of batch) {
                 const result = byId.get(id);
