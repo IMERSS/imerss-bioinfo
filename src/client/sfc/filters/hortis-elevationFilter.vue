@@ -22,6 +22,8 @@ fluid.def("hortis.elevationFilter", {
             minRange: "{elevationFilter}.rangeCache.lower",
             maxRange: "{elevationFilter}.rangeCache.upper",
             unit: " m",
+            // Both thumbs lie on the track - an elevation range is rarely narrowed to a few metres
+            thumbLayout: "inline",
             // The range shown by the input is the filter's state, or the whole range of the data if it has none -
             // moving the input to the whole range clears the state
             range: {

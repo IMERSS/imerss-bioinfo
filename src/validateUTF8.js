@@ -137,24 +137,23 @@ function decodeCodePoint(bytes, seqLen) {
 
 /**
  * Returns true if a code point was encoded with more bytes than necessary.
- * @param {Number} codePoint
+ * @param {Number} codePoint - The code point decoded
  * @param {Number} seqLen - The number of bytes actually used
- * @return {Boolean}
+ * @return {Boolean} `true` if the code point could have been encoded in fewer bytes
  */
 function isOverlong(codePoint, seqLen) {
-    if (seqLen === 2 && codePoint < 0x80)  return true;
-    if (seqLen === 3 && codePoint < 0x800) return true;
-    if (seqLen === 4 && codePoint < 0x10000) return true;
-    return false;
+    return seqLen === 2 && codePoint < 0x80 ||
+        seqLen === 3 && codePoint < 0x800 ||
+        seqLen === 4 && codePoint < 0x10000;
 }
 
 /**
  * Formats a row of context bytes from the buffer around an error offset,
  * highlighting the offending bytes in a hex+ASCII dump style.
- * @param {Buffer} buf
+ * @param {Buffer} buf - The buffer being validated
  * @param {Number} offset       - Start offset of the bad sequence
  * @param {Number[]} badBytes   - The bytes that caused the error
- * @return {String}
+ * @return {String} The formatted dump of the bytes around the error
  */
 function formatContext(buf, offset, badBytes) {
     const CONTEXT = 4;

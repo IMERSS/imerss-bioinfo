@@ -168,25 +168,80 @@
     cursor: not-allowed;
 }
 
-.dual-range-thumb-labels {
-    display: none;
+/* The track holding the inputs and, between split thumbs, the fill which may be dragged */
+.dual-range-track {
     position: relative;
-    height: 1.4em;
-    margin: 2px calc(var(--dri-thumb-width) / 2) 0;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
 }
 
-.dual-range-thumb-labels.dual-range-thumb-labels-shown {
+.dual-range-fill {
+    display: none;
+}
+
+/* Split thumbs - see SplitRangeInput in hortis-dualRangeInput.vue. Each input spans the whole track, the upper over a
+   row above the track and the lower over a row beneath it, so that their thumbs - the same round grips as inline
+   thumbs - never contend for the pointer. Each grip is centred, as a native thumb is, over the place along the track at
+   which its value lies, whichever thumb it is, so that both may rest at the same value. The grips overlap the track by
+   its height. The track is drawn by the holder of the inputs, and the part of it between the thumbs by the fill, laid
+   over it, which may be dragged */
+.dual-range-split .dual-range-input {
+    position: relative;
     display: block;
+    height: calc(2 * var(--dri-thumb-height) - var(--dri-track-height));
+    background: linear-gradient(var(--dri-track-color), var(--dri-track-color)) center /
+        calc(100% - var(--dri-thumb-width)) var(--dri-track-height) no-repeat;
 }
 
-/* Each label is centred beneath its thumb, at --dri-thumb-pos, the percentage of the range at which its value lies.
-   Every value lies, beneath the centre of a thumb set to it, at that percentage of the way along this row - which, as
-   the scale is, is inset by half a thumb width at each end - see DualRangeInput.update */
-.dual-range-thumb-label {
+.dual-range-split .dual-range-input input {
     position: absolute;
-    white-space: nowrap;
-    transform: translateX(-50%);
-    left: calc(var(--dri-thumb-pos) * 1%);
+    left: 0;
+    width: 100%;
+    height: var(--dri-thumb-height);
+}
+
+.dual-range-split .dual-range-input .dual-range-max {
+    top: 0;
+}
+
+.dual-range-split .dual-range-input .dual-range-min {
+    bottom: 0;
+}
+
+.dual-range-holder.dual-range-split .dual-range-input input::-webkit-slider-runnable-track {
+    height: 100%;
+    background: none;
+}
+
+.dual-range-holder.dual-range-split .dual-range-input input::-moz-range-track {
+    height: 100%;
+    background: none;
+}
+
+.dual-range-holder.dual-range-split .dual-range-input input::-webkit-slider-thumb {
+    margin-top: 0;
+    transform: none;
+}
+
+/* The fill spans the track between the values chosen, laid over the track with room above and below it for the
+   pointer, and 2px beyond them at either end, so that it may be grabbed when they coincide - but its line is drawn
+   only between them, ending beneath the centre of each grip */
+.dual-range-split .dual-range-fill {
+    display: block;
+    position: absolute;
+    top: 50%;
+    height: 8px;
+    transform: translateY(-50%);
+    left: calc(var(--dri-thumb-width) / 2 + var(--dri-min-pos) * (100% - var(--dri-thumb-width)) / 100 - 2px);
+    width: calc((var(--dri-max-pos) - var(--dri-min-pos)) * (100% - var(--dri-thumb-width)) / 100 + 4px);
+    background: linear-gradient(var(--dri-track-filled-color, #0084ff), var(--dri-track-filled-color, #0084ff)) center /
+        calc(100% - 4px) 0.25rem no-repeat;
+    cursor: grab;
+    touch-action: none;
+}
+
+.dual-range-split .dual-range-fill:active {
+    cursor: grabbing;
+}
+
+.dual-range-split.dual-range-disabled .dual-range-fill {
+    cursor: not-allowed;
 }

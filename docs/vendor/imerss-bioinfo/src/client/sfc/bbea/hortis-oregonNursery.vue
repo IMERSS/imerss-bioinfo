@@ -38,27 +38,52 @@ hortis.oregonNursery.stateSelected = function (filterState, state) {
 fluid.def("hortis.oregonNursery.seedMix", {
     // The field of the taxa naming the nurseries from which each is available
     nurseryField: "oregonNurseries",
-    // The search of OregonFlora for a plant, to which its mark links, completed by its name
-    nurserySearch: "https://oregonflora.org/taxa/search.php?search=",
+    // The pages of OregonFlora to which a plant's mark links - its garden page if it is of the Grow Natives
+    // collection, else its taxon page if OregonFlora's id of it is known, else a search for it by its name - and the
+    // fields of the taxa holding these - see src/oregonFloraLookup.js
+    nurseryLinks: {
+        garden: "https://oregonflora.org/taxa/garden.php?taxon=",
+        taxon: "https://oregonflora.org/taxa/index.php?taxon=",
+        search: "https://oregonflora.org/taxa/search.php?search=",
+        idField: "oregonFloraTaxonId",
+        growNativeField: "oregonGrowNative"
+    },
     nurseryTitle: "Seeds available from Oregon Nursery Native Plants",
-    plantAnnotations: "$compute:hortis.oregonNursery.annotations({self}.network, {self}.nurseryField, {self}.nurserySearch, {self}.nurseryTitle)"
+    plantAnnotations: "$compute:hortis.oregonNursery.annotations({self}.network, {self}.nurseryField, {self}.nurseryLinks, {self}.nurseryTitle)"
 });
 
 /**
+ * Compute the URL of the page of OregonFlora to which a plant's mark links.
+ * @param {Object} row - The plant's row of the taxa
+ * @param {Object} links - The pages of OregonFlora and the fields of the taxa holding their ids - see nurseryLinks
+ * @return {String} The URL
+ */
+hortis.oregonNursery.link = function (row, links) {
+    const id = row[links.idField];
+    let togo;
+    if (id) {
+        togo = (String(row[links.growNativeField]) === "1" ? links.garden : links.taxon) + encodeURIComponent(id);
+    } else {
+        togo = links.search + encodeURIComponent(row.iNaturalistTaxonName);
+    }
+    return togo;
+};
+
+/**
  * Compute the mark of each plant of the evaluator's network which is available from a nursery - OregonFlora's icon,
- * linking to OregonFlora's search for the plant, by its name.
+ * linking to OregonFlora's page for the plant - see hortis.oregonNursery.link.
  * @param {Object} network - The plant-pollinator network, as computed by `hortis.seedMix.computeNetwork`
  * @param {String} nurseryField - The field of the taxa naming the nurseries from which each is available
- * @param {String} nurserySearch - The URL of OregonFlora's search, to which the plant's name is appended
+ * @param {Object} nurseryLinks - The pages of OregonFlora and the fields of the taxa holding their ids
  * @param {String} nurseryTitle - The tooltip of the mark
  * @return {Object<String, String>} The markup of the mark of each plant available, by plant species id
  */
-hortis.oregonNursery.annotations = function (network, nurseryField, nurserySearch, nurseryTitle) {
+hortis.oregonNursery.annotations = function (network, nurseryField, nurseryLinks, nurseryTitle) {
     const togo = {};
     const title = hortis.encodeHTML(nurseryTitle);
     network.plants.forEach(plant => {
         if (plant.row[nurseryField]) {
-            const link = hortis.encodeHTML(nurserySearch + encodeURIComponent(plant.row.iNaturalistTaxonName));
+            const link = hortis.encodeHTML(hortis.oregonNursery.link(plant.row, nurseryLinks));
             togo[plant.id] = `<a class="mf-oregon-nursery" href="${link}" target="_blank" rel="noopener" title="${title}" ` +
                 `aria-label="${title}"></a>`;
         }

@@ -6,9 +6,9 @@
 
         <title>Melittoflora &ndash; British Columbia Atlas Plant-Pollinator Interactions</title>
 
-        <!-- Cloudflare Web Analytics -->
-        <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "2901dd2a6ed44260a89af92f9e32e34b"}'></script>
-        <!-- End Cloudflare Web Analytics -->
+        <!-- Umami analytics, to which each change of a filter is reported by hortis.umamiAnalytics. The hash of the URL,
+             holding the state of the filters, is recorded with each view -->
+        <script defer src="https://cloud.umami.is/script.js" data-website-id="480b2012-0ea7-44df-b7d3-efe7a0e43a68"></script>
 
         <!-- This page is written as it is served from docs, into which build.js copies it, together with the modules it
              depends upon, by Infusion 6's copyOut.js, and then hydrates it in place - see build.js -->
@@ -20,16 +20,18 @@
         <!-- The plant-pollinator visualisation, which imports every Single File Component, script and stylesheet it
              depends on -->
         <fluid-import src="%imerss-bioinfo/src/client/sfc/bbea/hortis-beaVizLoader.vue"></fluid-import>
+        <!-- Reports each change of a filter to Umami - see hortis-umamiAnalytics.vue -->
+        <fluid-import src="%imerss-bioinfo/src/client/sfc/core/hortis-umamiAnalytics.vue"></fluid-import>
         <script>
             "use strict";
             // The plant-pollinator visualisation of the dataset of this atlas, from which the page is rendered, statically by
             // hydrate.js as in the browser. Its data package is relative to this page
             fluid.def("hortis.bbea.bcba", {
-                $layers: "hortis.beaVizLoader",
+                $layers: ["hortis.beaVizLoader", "hortis.umamiAnalytics"],
                 vizFile: "data/b-team/plant-pollinators-BCBA.viz",
                 // The state whose volunteer reports are linked to
                 stateCode: "BC",
-                softwareVersion: "Software Version 1.2 - Updated February 17th, 2026",
+                softwareVersion: "Software Version 2.0 - Updated November 20th, 2026",
                 datasetVersion: "Dataset Revision V1 - Updated March 4th, 2026",
                 // The leading fields of the region filter, by which its regions are grouped
                 regionLeadingFields: ["BC Ecoprovinces"]

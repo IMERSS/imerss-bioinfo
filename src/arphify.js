@@ -28,7 +28,6 @@ fluid.setLogging(true);
 const parsedArgs = minimist(process.argv.slice(2));
 
 require("./WoRMS/taxonAPI.js");
-const WoRMSTaxonAPIFileBase = "data/WoRMS/taxonAPI";
 
 // Yes, if only it actually were a pipeline!
 const pipeline = hortis.readJSONSync(parsedArgs.pipeline || "data/dataPaper-I-in/arpha-out.json5");
@@ -427,9 +426,6 @@ hortis.mapMaterialsRows = function (rows, patchIndex, materialsMap, references, 
             togo.identificationRemarks = summaryRow.criticalNotes;
         }
 
-        // var filename = hortis.WoRMSTaxa.filenameFromTaxonName(WoRMSTaxonAPIFileBase, row.iNaturalistTaxonName);
-        // var wormsRec = hortis.readJSONSync(filename);
-        // togo.taxonID = "WoRMS:" + wormsRec.AphiaID;
         togo.taxonID = "iNaturalist:" + row.iNaturalistTaxonId;
 
         togo.recordedBy = hortis.normaliseRecorders(togo.recordedBy);

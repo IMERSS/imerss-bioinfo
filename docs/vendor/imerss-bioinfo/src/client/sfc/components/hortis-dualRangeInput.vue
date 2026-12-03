@@ -17,14 +17,20 @@ fluid.def("hortis.dualRangeInput", {
     // The name of a global function formatting a value of the range for display, or null to show it as it is,
     // followed by the unit
     formatter: null,
-    // If true, the values chosen are shown beneath the thumbs which choose them, following them as they are slid
-    thumbLabels: false,
+    // How the thumbs are laid out on the track:
+    //   "split" - the thumbs lie on opposite sides of the track, the lower's beneath it and the upper's above it, each
+    //             centred over its value, so that both may rest at the same value and the range chosen may be as small
+    //             as a single step. The filled part of the track between them may be dragged, moving the
+    //             range chosen without changing its extent
+    //   "inline" - both thumbs lie on the track, centred on their values, and may come no closer than one thumb's width
+    thumbLayout: "split",
+    splitThumbs: "$compute:hortis.dualRangeInput.isSplit({self}.thumbLayout)",
     // Values at which detents are marked on the track, e.g. the first day of each month
     ticks: [],
     // Labels of the spaces between successive ticks, e.g. the months, each with members `long` and `short` - the long
     // label is shown when the input is wider than 300px, and the short one otherwise - or null to label none
     tickLabels: null,
-    // If true, the bounds of the range and the range chosen are shown in a row beneath the input
+    // If true, the bounds of the range and, centred between them, the range chosen are shown in a row beneath the input
     valueLabels: true,
     // If true, the inputs are disabled
     disabled: false,
@@ -66,7 +72,7 @@ fluid.def("hortis.dualRangeInput", {
     // The widget arranging the two inputs, constructed once the markup is rendered
     control: {
         $bindable: {
-            bind: "hortis.dualRangeInput.makeControl({self}, {self}.view.renderedContainer)",
+            bind: "hortis.dualRangeInput.makeControl({self}, {self}.view.renderedContainer, {self}.splitThumbs)",
             unbind: "hortis.dualRangeInput.destroyControl({boundValue})",
             onceOnly: true
         }
@@ -97,14 +103,31 @@ fluid.def("hortis.dualRangeInput", {
 });
 
 /**
+ * Determine whether a dual range input's thumbs lie on opposite sides of its track.
+ * @param {String} thumbLayout - The layout of its thumbs, "split" or "inline"
+ * @return {Boolean} `true` if the thumbs are split
+ */
+hortis.dualRangeInput.isSplit = function (thumbLayout) {
+    return thumbLayout === "split";
+};
+
+/**
  * Record a value to which a thumb has been slid, which the labels show at once, and which is written to the input's
- * `range` once the thumbs have rested - see the `commitSliding` effect.
+ * `range` once the thumbs have rested - see the `commitSliding` effect. A thumb may not be slid past the other - which
+ * the inputs of inline thumbs, each spanning only the values on its side of the split between them, never allow, but
+ * those of split thumbs, each spanning the whole range, do - and is held at the other's value.
  * @param {Event} event - The input event
  * @param {hortis.dualRangeInput} that - The dual range input
  * @param {String} which - `min` or `max`, naming the thumb slid
  */
 hortis.dualRangeInput.input = function (event, that, which) {
-    that.sliding = {...that.shownRange, [which]: +event.target.value};
+    const value = +event.target.value;
+    const shown = that.shownRange;
+    const bounded = which === "min" ? Math.min(value, shown.max) : Math.max(value, shown.min);
+    if (bounded !== value) {
+        event.target.value = bounded;
+    }
+    that.sliding = {...shown, [which]: bounded};
 };
 
 /**
@@ -139,8 +162,8 @@ hortis.dualRangeInput.shownRange = function (range, sliding) {
  * @param {String} unit - The unit of a value shown without a formatter
  * @param {String|null} formatter - The name of a global function formatting a value, or null
  * @return {Object} Members `lower` and `upper`, the text of the bounds, `min` and `max`, the text of the values
- * chosen, `span`, the text of the range chosen, and `minPos` and `maxPos`, the positions of the values chosen as
- * percentages of the track
+ * chosen, `span`, the text of the range chosen - that of its one value if its ends coincide - and `minPos` and
+ * `maxPos`, the positions of the values chosen as percentages of the track
  */
 hortis.dualRangeInput.labels = function (range, minRange, maxRange, unit, formatter) {
     const format = formatter ? fluid.getGlobalValue(formatter) : value => value + unit;
@@ -151,7 +174,8 @@ hortis.dualRangeInput.labels = function (range, minRange, maxRange, unit, format
         upper: format(maxRange),
         min: format(range.min),
         max: format(range.max),
-        span: formatter ? format(range.min) + " - " + format(range.max) : range.min + " - " + range.max + unit,
+        span: range.min === range.max ? format(range.min) :
+            formatter ? format(range.min) + " - " + format(range.max) : range.min + " - " + range.max + unit,
         minPos: position(range.min),
         maxPos: position(range.max)
     };
@@ -325,13 +349,113 @@ class DualRangeInput {
 }
 
 /**
+ * The widget of a dual range input whose thumbs lie on opposite sides of its track. Each input spans the whole range,
+ * and lies in a row of its own, the upper's above the track and the lower's beneath it, so that a thumb set to a value
+ * is centred over the same place along the track whichever it is, and the two never contend for the pointer. The filled part of the track between
+ * them may be dragged, moving both thumbs together.
+ */
+class SplitRangeInput {
+    /**
+     * @param {HTMLInputElement} $min - The range input element for the minimum value
+     * @param {HTMLInputElement} $max - The range input element for the maximum value
+     * @param {HTMLElement} $fill - The filled part of the track between the thumbs
+     * @param {hortis.dualRangeInput} that - The dual range input, whose values slid to are written as the fill is dragged
+     */
+    constructor($min, $max, $fill, that) {
+        this.$min = $min;
+        this.$max = $max;
+        this.$fill = $fill;
+        this.that = that;
+        // The pointer's position and the values of the thumbs as a drag of the fill began, or null if none is under way
+        this.drag = null;
+        this.onPointerDown = event => this.pointerDown(event);
+        this.onPointerMove = event => this.pointerMove(event);
+        this.onPointerUp = () => this.pointerUp();
+        $fill.addEventListener("pointerdown", this.onPointerDown);
+        this.$min.dataset.ready = "true";
+        this.$max.dataset.ready = "true";
+    }
+
+    /**
+     * Begin a drag of the fill, unless the input is disabled or the pointer is not the primary button. The pointer is
+     * followed through the whole document until it is released, so that it may stray from the fill.
+     * @param {PointerEvent} event - The pointerdown event
+     */
+    pointerDown(event) {
+        if (!this.that.disabled && event.button === 0) {
+            this.drag = {x: event.clientX, min: parseFloat(this.$min.value), max: parseFloat(this.$max.value)};
+            const document = this.$fill.ownerDocument;
+            document.addEventListener("pointermove", this.onPointerMove);
+            document.addEventListener("pointerup", this.onPointerUp);
+            document.addEventListener("pointercancel", this.onPointerUp);
+            event.preventDefault();
+        }
+    }
+
+    /**
+     * End a drag of the fill, if one is under way.
+     */
+    pointerUp() {
+        const document = this.$fill.ownerDocument;
+        document.removeEventListener("pointermove", this.onPointerMove);
+        document.removeEventListener("pointerup", this.onPointerUp);
+        document.removeEventListener("pointercancel", this.onPointerUp);
+        this.drag = null;
+    }
+
+    /**
+     * Move both thumbs by the number of steps the pointer has moved along the track since the drag began, as far as
+     * the bounds of the range allow, and record their values as slid to - see hortis.dualRangeInput.input.
+     * @param {PointerEvent} event - The pointermove event
+     */
+    pointerMove(event) {
+        if (this.drag) {
+            const lower = parseFloat(this.$min.min);
+            const upper = parseFloat(this.$max.max);
+            const moved = Math.round((event.clientX - this.drag.x) * this.stepsPerPixel());
+            const shift = Math.min(Math.max(moved, lower - this.drag.min), upper - this.drag.max);
+            const range = {min: this.drag.min + shift, max: this.drag.max + shift};
+            this.$min.value = range.min;
+            this.$max.value = range.max;
+            this.that.sliding = range;
+        }
+    }
+
+    /**
+     * Compute the values spanned by each pixel along the track - which runs between the centres of thumbs at its ends.
+     * @return {Number} The values per pixel, or 0 if the input is not laid out, e.g. in a collapsed panel, or in a
+     * document which is never laid out, e.g. one rendered under node
+     */
+    stepsPerPixel() {
+        const width = this.$min.clientWidth;
+        const window = this.$min.ownerDocument.defaultView;
+        const thumbWidth = window.getComputedStyle ? parseFloat(window.getComputedStyle(this.$min).minWidth) || 0 : 0;
+        return width > thumbWidth ? (parseFloat(this.$max.max) - parseFloat(this.$min.min)) / (width - thumbWidth) : 0;
+    }
+
+    /**
+     * Lay out the inputs - which, spanning the whole range, the stylesheet lays out alone
+     */
+    update() {
+    }
+
+    destroy() {
+        this.pointerUp();
+        this.$fill.removeEventListener("pointerdown", this.onPointerDown);
+    }
+}
+
+/**
  * Construct the widget arranging the two inputs.
  * @param {hortis.dualRangeInput} that - The dual range input
  * @param {HTMLElement} container - Its rendered container
- * @return {DualRangeInput} The widget
+ * @param {Boolean} splitThumbs - `true` if the thumbs lie on opposite sides of the track
+ * @return {DualRangeInput|SplitRangeInput} The widget
  */
-hortis.dualRangeInput.makeControl = function (that, container) {
-    return new DualRangeInput(container.querySelector(".dual-range-min"), container.querySelector(".dual-range-max"));
+hortis.dualRangeInput.makeControl = function (that, container, splitThumbs) {
+    const $min = container.querySelector(".dual-range-min"), $max = container.querySelector(".dual-range-max");
+    return splitThumbs ? new SplitRangeInput($min, $max, container.querySelector(".dual-range-fill"), that) :
+        new DualRangeInput($min, $max);
 };
 
 hortis.dualRangeInput.destroyControl = function (control) {
@@ -352,15 +476,14 @@ hortis.dualRangeInput.updateControl = function (control, range, minRange, maxRan
 </script>
 
 <template>
-    <div class="dual-range-holder" @class="dual-range-disabled:@{disabled}">
+    <div class="dual-range-holder" @class="dual-range-disabled:@{disabled}, dual-range-split:@{splitThumbs}">
         <div @id="scale"></div>
-        <div class="dual-range-input">
-            <input type="range" step="1" class="dual-range-min" disabled="@{disabled}" @oninput="hortis.dualRangeInput.input({0}, {self}, min)"/>
-            <input type="range" step="1" class="dual-range-max" disabled="@{disabled}" @oninput="hortis.dualRangeInput.input({0}, {self}, max)"/>
-        </div>
-        <div class="dual-range-thumb-labels" @class="dual-range-thumb-labels-shown:@{thumbLabels}">
-            <span class="dual-range-thumb-label dual-range-thumb-min" style="--dri-thumb-pos: @{labels.minPos}">@{labels.min}</span>
-            <span class="dual-range-thumb-label dual-range-thumb-max" style="--dri-thumb-pos: @{labels.maxPos}">@{labels.max}</span>
+        <div class="dual-range-track" style="--dri-min-pos: @{labels.minPos}; --dri-max-pos: @{labels.maxPos}">
+            <div class="dual-range-input">
+                <input type="range" step="1" class="dual-range-min" disabled="@{disabled}" @oninput="hortis.dualRangeInput.input({0}, {self}, min)"/>
+                <input type="range" step="1" class="dual-range-max" disabled="@{disabled}" @oninput="hortis.dualRangeInput.input({0}, {self}, max)"/>
+            </div>
+            <div class="dual-range-fill" title="Drag to move the range"></div>
         </div>
         <div class="dual-range-values" @class="fl-hidden:!@{valueLabels}">
             <span>@{labels.lower}</span>
