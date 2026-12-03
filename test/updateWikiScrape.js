@@ -39,7 +39,7 @@ const upgradeScrape = async function () {
         }
         // Fix corruption from broken round of taxon API
         doc.id = id;
-//        await dbSource.set(id, doc);
+        // await dbSource.set(id, doc);
     });
 };
 

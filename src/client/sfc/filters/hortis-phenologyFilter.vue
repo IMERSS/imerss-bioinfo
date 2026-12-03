@@ -112,11 +112,8 @@ fluid.def("hortis.phenologyFilter", {
             minRange: 0,
             maxRange: hortis.phenologyFilter.lastDay(),
             formatter: "hortis.phenologyFilter.formatDay",
-            thumbLabels: true,
             ticks: hortis.phenologyFilter.monthTicks(),
             tickLabels: hortis.phenologyFilter.monthLabels,
-            // The ends of the year are plain, and the period chosen is shown beneath the thumbs
-            valueLabels: false,
             disabled: "{phenologyFilter}.monthsActive",
             // The period shown by the input is the filter's chosen period, or the whole year if none is chosen -
             // moving the input to the whole year clears it

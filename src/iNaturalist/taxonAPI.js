@@ -15,77 +15,18 @@ require("./obsAPI.js");
 require("../Wikipedia/wikipedia.js");
 require("kettle"); // for kettle.dataSource.URL
 
-hortis.ranks = fluid.freezeRecursive(fluid.require("%imerss-bioinfo/data/ranks.json"));
+const common = require("./taxonAPICommon.js");
 
-// Normalisation table of phyla onto iNat's preferred ones - this is done when intercepting a name query to ensure
-// we don't throw out a query result because of a phylum mismatch - most obsolete funga arose in the BC CDC dataset
-hortis.iNatPhyla = {
-    "Bacillariophyta": "Ochrophyta",
-    "Anthophyta": "Tracheophyta",
-    "Filicinophyta": "Tracheophyta",
-    "Lycophyta": "Tracheophyta",
-    "Sphenophyta": "Tracheophyta",
-    "Coniferophyta": "Tracheophyta",
-    "Craniata": "Chordata",
-    "Hepatophyta": "Marchantiophyta",
-    "Zygomycota": "Mucoromycota",
-    "Amoebozoa": "Mycetozoa" // BC CDC has this but some also remain behind in Mycetozoa
-};
+hortis.ranks = common.ranks;
 
-hortis.sanitizeSpeciesName = function (name) {
-    name = name.trim();
-    // Examples such as Blidingia spp., including Blidingia minima var. vexata
-    [" sp.", " spp.", "?", " / ", " x "].forEach(function (toRemove) {
-        const index = name.indexOf(toRemove);
-        // Special exception to allow us to process Myxicola sp.A and sp.B, as well as Haliclona sp.1 and sp.2 etc.
-        if (index !== -1 && !name.match(/sp\.[A-Z0-9]/)) {
-            name = name.substring(0, index);
-        }
-    });
-    name = name.replace("�", "ue"); // normalise mangled umlauts
-    name = name.replace(/ (\(.*\))/g, ""); // Remove subgenus names
-    name = name.replace(/ ('.*')/g, "");
-    name = name.replace(" ssp.", "");
-    name = name.replace(" subs.", "");
-    name = name.replace(" subsp.", "");
-    name = name.replace(" grp.", "");
-    name = name.replace(" grp", "");
-    name = name.replace(" group", "");
-    name = name.replace(" nr ", " ");
-    name = name.replace(" var.", "");
-    name = name.replace(" ined.", "");
-    name = name.replace(" etc.", "");
-    name = name.replace(" aff.", "");
-    name = name.replace(" agg.", "");
-    name = name.replace(" s.lat.", "");
-    name = name.replace(" s. lat.", "");
-    name = name.replace(" f.", "");
-    name = name.replace(" species complex", "");
-    name = name.replace(" complex", "");
-    name = name.replace(" cf. ", " ");
-    name = name.replace(" cfr. ", " ");
-    name = name.replace(" cf ", " ");
-    name = name.replace(" ?", " ");
-    name = name.replace(" x ", " × "); // No space to catch initial x
-    name = name.replace(/^x /, "× ");
-    return name;
-};
+// Shared with the plain JavaScript routes to the taxonomy - see taxonAPICommon.js
+hortis.iNatPhyla = common.iNatPhyla;
 
-hortis.iNat.recordTransform = {
-    "wikipediaSummary": "wikipedia_summary",
-    "commonName": "preferred_common_name",
-    "iNaturalistTaxonId": "id",
-    "iNaturalistTaxonImage": "default_photo.medium_url"
-};
+hortis.sanitizeSpeciesName = common.sanitizeSpeciesName;
 
-hortis.iNat.addTaxonInfo = function (transform, row, fullRecord) {
-    fluid.each(transform, function (path, target) {
-        const source = fluid.get(fullRecord, path);
-        if (row[target] === undefined) {
-            row[target] = source;
-        }
-    });
-};
+hortis.iNat.recordTransform = common.recordTransform;
+
+hortis.iNat.addTaxonInfo = common.addTaxonInfo;
 
 hortis.iNat.invertSwaps = function (swaps) {
     const invertedSwaps = {};
@@ -104,9 +45,7 @@ hortis.iNat.invertSwaps = function (swaps) {
 };
 
 // Return parent taxa ids in order up the hierarchy
-hortis.iNat.parentTaxaIds = function (taxonDoc) {
-    return taxonDoc.ancestry ? taxonDoc.ancestry.split("/").reverse() : [];
-};
+hortis.iNat.parentTaxaIds = common.parentTaxaIds;
 
 fluid.defaults("hortis.iNatAPILimiter", {
     gradeNames: ["fluid.dataSource.rateLimiter", "fluid.resolveRootSingle"],
@@ -158,7 +97,8 @@ hortis.DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 fluid.defaults("hortis.cachedApiSource", {
     gradeNames: ["fluid.dataSource", "fluid.dataSource.noencoding"],
-    refreshInDays: 365,
+    // As for iNatClient.js - about the interval at which iNaturalist's taxonomy dumps are released
+    refreshInDays: 28,
     disableCache: false,
     // Set to false for sources whose documents are large and never requested twice in a run, e.g. observation pages
     useInMemoryCache: true,
@@ -342,84 +282,23 @@ fluid.defaults("hortis.cachediNatTaxonByName", {
     }
 });
 
-// See https://claude.ai/chat/edbdf9bc-1bb1-490f-99c4-19d8aff5ff22
-hortis.genusMatch = function (a, b) {
-    let i = 0;
-    const len = Math.min(a.length, b.length);
-
-    while (i < len && a[i] === b[i]) {
-        i++;
-    }
-
-    const aEnded = i === a.length;
-    const bEnded = i === b.length;
-
-    if (aEnded && bEnded) {
-        // Identical strings — the whole thing is the prefix (genus name alone)
-        return a;
-    }
-
-    if (aEnded || bEnded) {
-        // One string is a prefix of the other — the longer one must have whitespace here
-        const longer = aEnded ? b : a;
-        if (/\s/.test(longer[i])) {
-            return a.slice(0, i);
-        }
-        // No whitespace — the shorter string is a truncated word, not a complete genus
-        // Fall through to walk-back logic
-    }
-
-    // Diverged mid-match or failed the end-of-string check — walk back to last whitespace
-    let j = i;
-    while (j > 0 && !/\s/.test(a[j - 1])) {
-        j--;
-    }
-
-    // Return everything before the whitespace
-    return j > 0 ? a.slice(0, j - 1) : "";
-};
+hortis.genusMatch = common.genusMatch;
 
 // Highest iNat rank is 100 for Life - we want the most specific taxon of those selected
 hortis.scoreNameMatch = async function (result, query, byIdSource) {
-    // Extra branch in result.name copes with Pentagramma triangularis -> Pentagramma triangularis triangularis
-    // Extra top branch copes with Halictus with null rank
-    let score = (query.name === result.name ? 1024 : 0) +
-        (query.name === result.matched_term  ? 512 : 0) +
-        ((result.name.startsWith(query.name) || query.name.startsWith(result.name)) ? 256 : 0) +
-        (128 - result.rank_level);
-    if (query.rank) {
-        // An exact name match is more important than a rank match
-        if (query.rank === result.rank) {
-            score |= 128;
-        }
-    }
+    let score = common.nameMatchScore(result, query);
     // Don't hit the DB for any results which are not already an exact(ish) match for the query
-    if (query.phylum && ((score & (1024 | 512 | 256)) || hortis.genusMatch(query.name, result.name))) {
+    if (common.shouldCheckPhylum(score, result, query)) {
         const rankTarget = {};
         await hortis.iNat.getRanks(result.id, rankTarget, byIdSource, ["phylum"]);
         if (query.phylum === rankTarget.phylum) {
-            score |= 2048;
+            score |= common.scoreBits.phylum;
         }
     }
     return score;
 };
 
-// Assumes results sorted into descending order of $score, returns run of 1 or more for repeated equal scores
-hortis.topScoreRun = function (results) {
-    let highest = -Infinity,
-        run = 0;
-    for (let i = 0; i < results.length; ++i) {
-        const score = results[i].$score;
-        if (score > highest) {
-            highest = score;
-        } else if (score === highest) {
-            ++run;
-        } else {
-            break;
-        }
-    }
-    return run;
-};
+hortis.topScoreRun = common.topScoreRun;
 
 hortis.bestNameMatch = async function (results, query, byIdSource) {
     await hortis.asyncForEach(results, async result => result.$score = await hortis.scoreNameMatch(result, query, byIdSource));
@@ -445,15 +324,7 @@ hortis.cachediNatTaxonByName.upgradeLiveDocument = async function (byIdSource, q
     };
     if (live && live.results.length > 0) {
         const record = await hortis.bestNameMatch(live.results, query, byIdSource);
-        const doc = fluid.filterKeys(record, ["name", "matched_term", "rank", "id"]);
-        doc.ambiguousNameMatch = !!record.$ambiguous;
-        doc.phylumMatch = !!(record.$score & 2048);
-
-        // const byIdBack = await byIdSource.get({id: doc.id});
-
-        const nameStatus = doc.matched_term === query.name ? (doc.name === query.name ? "accepted" : "unaccepted") : "invalid";
-
-        doc.nameStatus = nameStatus;
+        const doc = common.nameQueryDoc(record, query);
         console.log("Filtered byName document to ", doc);
         togo.doc = doc;
         console.log("About to write ", togo);
@@ -621,16 +492,9 @@ fluid.defaults("hortis.iNatTaxonAPI.byNameDBSource", {
 });
 
 hortis.iNatTaxonAPI.byNameDBSource.encodeQueryKey = function (query) {
-    let key = query.name;
-    if (query.phylum) {
-        key += "|phylum=" + query.phylum;
-    }
-    if (query.rank) {
-        key += "|rank=" + query.rank;
-    }
     return {
         ...query,
-        key
+        key: common.nameQueryKey(query)
     };
 };
 
@@ -652,10 +516,7 @@ fluid.defaults("hortis.iNatTaxonAPI.dbTaxonAPIs", {
     }
 });
 
-hortis.extractSpeciesName = function (name) {
-    const words = name.split(" ");
-    return words[1];
-};
+hortis.extractSpeciesName = common.extractSpeciesName;
 
 // Plan in the end is for multitaxonomy source which federates ids as "id:iNat:", names as "name:iNat:"
 
@@ -688,29 +549,5 @@ hortis.iNat.getAncestry = async function (id, byIdSource) {
  */
 hortis.iNat.getRanks = async function (id, rankTarget, byIdSource, fields, scientificName) {
     const allDocs = await hortis.iNat.getAncestry(id, byIdSource);
-    const indexed = {};
-    const taxonIsComplex = allDocs[0].doc.rank === "complex";
-    allDocs.forEach(function (doc) {
-        const docRank = doc.doc.rank;
-        // Prevent issue of 17/10/23 where name of complex got assigned as name of species - presumably we still need this
-        // bypass to display complexes themselves in the UI
-        const rank = hortis.capitalize(taxonIsComplex && docRank === "complex" ? "species" : docRank);
-        indexed[rank] = rank === "Species" ? hortis.extractSpeciesName(doc.doc.name) : doc.doc.name;
-    });
-    // console.log("Got ranks ", Object.keys(indexed));
-    hortis.ranks.forEach(function (lowRank) {
-        const rank = hortis.capitalize(lowRank);
-        let targetRank = fields ? lowRank : rank;
-        if (lowRank in rankTarget) {
-            targetRank = lowRank;
-        }
-        if (fields && fields.includes(targetRank) || targetRank in rankTarget) {
-            const thisRank = indexed[rank];
-            const oldTarget = rankTarget[targetRank];
-            if (thisRank && oldTarget && oldTarget !== thisRank) {
-                console.log("Replacing " + targetRank + " " + oldTarget + " with " + thisRank + " for taxon " + scientificName);
-            }
-            rankTarget[targetRank] = thisRank || "";
-        }
-    });
+    return common.assignRanks(allDocs.map(doc => doc.doc), rankTarget, fields, scientificName);
 };

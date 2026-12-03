@@ -251,7 +251,9 @@ const fluidViewScope = function (fluid) {
         return begin + (scope !== "global" ? "(function () {" : "") + text +
             (scope !== "global" ? "\n}).call(globalThis);" : "") +
             (sfcLayer ? "\nfluid.endSFCScript();" : "") +
-            "\n//# sourceURL=" + absUrl;
+            // The script of an SFC supplied as text, e.g. a site's widget, has no URL - it is named by its layer, so
+            // that a stack through it, e.g. in the report of a timer left pending by a build, names where it is
+            "\n//# sourceURL=" + (absUrl || (sfcLayer ? "fluid-sfc:" + sfcLayer : absUrl));
     };
 
     /**
@@ -668,6 +670,15 @@ const fluidViewScope = function (fluid) {
     fluid.hostEvaluatesClientScripts = function () {
         return fluid.global.fluidHost?.evaluatesClientScripts ?? true;
     };
+
+    /**
+     * The layers whose Single File Components hold a script for the browser alone, bearing `fluid-client`, e.g. one
+     * loading a widget library. In a host which does not evaluate such scripts, e.g. a static build, the effects these
+     * layers write are not run, since they may rely on what the script defines, e.g. a global `window.Chart`, which
+     * would never arrive - see fluid.isClientOnlyEffect
+     * @type {Set<String>}
+     */
+    fluid.clientScriptLayers = new Set();
 
     /**
      * Record in a document a script for the browser alone which the host does not evaluate, as a link to its source
@@ -1896,6 +1907,9 @@ const fluidViewScope = function (fluid) {
                         fluid.decodeInjectSFCElement(dokkument, injRec, rec.url, oldInjRecs,
                             fluid.injectionStylesForRecord(injRec, dokkument))
                     ).filter(injRec => injRec);
+                    if (decoded.some(docInjRec => docInjRec.injRec.variety === "script" && docInjRec.injRec.client)) {
+                        fluid.clientScriptLayers.add(layerName);
+                    }
                     const shared = fluid.claimSharedScripts(dokkument, layerName, decoded);
                     claimed = shared.claimed;
                     // Load phase - acquire all material, executing nothing
@@ -2178,6 +2192,14 @@ const fluidViewScope = function (fluid) {
      * @type {WeakSet<Element>}
      */
     fluid.islandElements = new WeakSet();
+
+    /**
+     * Name the member of a component placed in a template by `fluid-layers` without a `fluid-id` - the last segment of
+     * its first layer's name, e.g. "historyChart" for "energy.historyChart"
+     * @param {String} layerName - The layer's name
+     * @return {String} The member name, or "" if the layer's name has none
+     */
+    fluid.layerMemberName = layerName => layerName.split(".").pop().replace(/[^\w$-]/g, "");
 
     // The attribute marking the root element of a page whose own component tree will be booted over the whole of it, e.g.
     // from its model - so that the document's self-boot effect boots none of its elements, e.g. the islands of its
@@ -3186,6 +3208,40 @@ const fluidViewScope = function (fluid) {
     };
 
     /**
+     * The text of the interior of an element as its markup was written, e.g. the code of a sample written as
+     *     <pre fluid-layers="my.codeBox">const a = 1;</pre>
+     * The text of its descendants in order, less comments, without a newline beginning or ending it, which an author
+     * writes to put the text on lines of its own. Given to the component an island or an element booting itself boots,
+     * as its member `interiorText` - an argument written as the element's content, as its potentia is written as an
+     * attribute. Markup within the interior is reduced to its text - see fluid.potentiaAttribute
+     * @param {VNode[]} children - The children of the element as written
+     * @return {String} The text of its interior, "" if it has none
+     */
+    fluid.interiorText = function (children) {
+        const textOf = vnode => vnode.isComment ? "" : vnode.text !== undefined ? (fluid.isSignal(vnode.text) ? "" : vnode.text) :
+            (vnode.children || []).map(textOf).join("");
+        return (children || []).map(textOf).join("").replace(/^\r?\n/, "").replace(/\r?\n[ \t]*$/, "");
+    };
+
+    /**
+     * The interior of an element booting itself, as its markup was written - see fluid.interiorText. An element
+     * rendered by a static build, e.g. by Infusion's hydrate.js, holds what was rendered into it rather than what was
+     * written, which its hydration record, `data-fluid-hydrated`, keeps - see fluid.recordSourceDocument
+     * @param {Element} element - The element
+     * @return {String} The text of its interior
+     */
+    fluid.elementInteriorText = function (element) {
+        const record = element.getAttribute("data-fluid-hydrated");
+        let children;
+        if (record && record.startsWith("{")) {
+            children = fluid.parseHTMLToTree(JSON.parse(record).html, {fragment: true, skipWhitespace: false}).children;
+        } else {
+            children = [...element.childNodes].map(fluid.domToVDom).filter(child => child);
+        }
+        return fluid.interiorText(children);
+    };
+
+    /**
      * Find the live values an element's potentia attribute holds - see fluid.potentiaAttribute
      * @param {Object<String, String>} attrs - The element's attributes
      * @return {Object<String, Object>|null} The values to be written, by the path of the component holding them as PTF
@@ -3327,7 +3383,9 @@ const fluidViewScope = function (fluid) {
      *
      * Nodes marked `verbatim`, as parsed by `fluid.parseVerbatimMarkup`, are not scanned for bindings, but any element
      * among them bearing `fluid-layers` is an island - it is rendered by a child component of `self` bearing those
-     * layers, whose member `dataset` holds the element's `data-` attributes.
+     * layers, whose member `dataset` holds the element's `data-` attributes. Its member is named by its `fluid-id`, or
+     * else allocated in order, e.g. "island-1". An element of the template itself bearing `fluid-layers` is an island
+     * too, named by its `fluid-id` or else for its first layer - see `allocateTemplateIsland`.
      *
      * An element bearing `@if` (or `@else`, following one bearing `@if`) is rendered only whilst its condition holds,
      * by a child component of `self` which exists only whilst it does - see `fluid.templateBlock`. An element bearing
@@ -3433,12 +3491,15 @@ const fluidViewScope = function (fluid) {
         }
 
         /**
-         * Allocate the child component of `self` rendering an island within verbatim markup
+         * Allocate the child component of `self` rendering an island - an element bearing `fluid-layers`, within verbatim
+         * markup or a template
          * @param {VNode} vnode - The element bearing `fluid-layers`
+         * @param {String} [givenName] - The child's member name - by default, its `fluid-id`, or else one allocated in
+         * order, e.g. "island-1"
          */
-        function allocateIsland(vnode) {
+        function allocateIsland(vnode, givenName) {
             const layers = vnode.attrs["fluid-layers"].split(/\s+/).filter(layer => layer);
-            const memberName = vnode.attrs["fluid-id"] || allocateJointName("island");
+            const memberName = givenName || vnode.attrs["fluid-id"] || allocateJointName("island");
             const parentTemplate = {
                 tag: vnode.tag,
                 attrs: {...vnode.attrs},
@@ -3454,6 +3515,7 @@ const fluidViewScope = function (fluid) {
             vnode.isIsland = true;
             // What the element configures the island with beyond its layers - see fluid.potentiaAttribute
             const potentia = fluid.attrsToPotentia(vnode.attrs);
+            const interiorText = fluid.interiorText(parentTemplate.children);
             const live = fluid.attrsToLive(vnode.attrs);
             // Live values are written only into an island made afresh - one which outlives its markup's re-rendering
             // keeps what has been written into it since
@@ -3461,6 +3523,7 @@ const fluidViewScope = function (fluid) {
             fluid.pushPotentia(selfShadow, memberName, [{
                 mergeRecordType: "template",
                 layer: {
+                    interiorText,
                     ...potentia,
                     $layers: ["fluid.component", ...layers],
                     view: {
@@ -3481,6 +3544,35 @@ const fluidViewScope = function (fluid) {
                 }
             }
             jointNames.push(memberName);
+        }
+
+        // The members allocated for the islands of the template, as against verbatim markup - see allocateTemplateIsland
+        const templateIslandNames = new Set();
+
+        /**
+         * Allocate the child component of `self` rendering an element of a template bearing `fluid-layers` - named by
+         * its `fluid-id`, or else for its first layer, e.g. "historyChart" for "energy.historyChart", so that its name
+         * is stable however the template changes, and the PTF parts of its state are found again. Unlike a member
+         * holding a `$component` record placed by `@id`, it is not declared by a layer, so no layer can remove it with
+         * `null`. An element bearing both `@id` and `fluid-layers`, or naming a member already named by another, is an
+         * error, and is rendered as plain markup
+         * @param {VNode} vnode - The element
+         */
+        function allocateTemplateIsland(vnode) {
+            const layers = vnode.attrs["fluid-layers"].split(/\s+/).filter(layer => layer);
+            const memberName = vnode.attrs["fluid-id"] || fluid.layerMemberName(layers[0] || "");
+            if (vnode.attrs["@id"] || !memberName || templateIslandNames.has(memberName)) {
+                const why = vnode.attrs["@id"] ? "bears both @id and fluid-layers - place a component by one or the other" :
+                    !memberName ? "names no layer in its fluid-layers" :
+                        "names the member " + memberName + ", as another element of the template does - give each its own fluid-id";
+                fluid.log(fluid.logLevel.FAIL, `Error in template of component at path ${selfShadow.path}: an element ${why}`, vnode);
+                if (vnode.children !== undefined) {
+                    vnode.children = vnode.children.map(processVNode);
+                }
+            } else {
+                templateIslandNames.add(memberName);
+                allocateIsland(vnode, memberName);
+            }
         }
 
         /**
@@ -3509,6 +3601,8 @@ const fluidViewScope = function (fluid) {
                 }
             } else if (vnode.blockCondition) {
                 allocateTemplateBlock(vnode);
+            } else if (typeof(vnode.attrs?.["fluid-layers"]) === "string") {
+                allocateTemplateIsland(vnode);
             } else if (vnode.attrs?.["@id"] && fluid.isRemovedMember(shadow, vnode.attrs["@id"])) {
                 omitRemovedMember(vnode);
             } else {
@@ -3867,12 +3961,41 @@ const fluidViewScope = function (fluid) {
     };
 
     /**
+     * Align the nodes an element holds with the vnodes which are to be its children, in order - each vnode takes the
+     * first node after that of the vnode before it which matches it, so that nodes inserted amongst those rendered from
+     * the vnodes are passed over. Used on the first rendering of an element which already has children.
+     * @param {Node[]} children - The nodes the element holds
+     * @param {VNode[]} vchildren - The vnodes which are to be its children
+     * @return {Array<Node|undefined>} For each vnode, the node aligned with it, or `undefined` if none is
+     */
+    fluid.alignChildNodes = function (children, vchildren) {
+        let cursor = 0;
+        return vchildren.map(vchild => {
+            let found = cursor;
+            while (found < children.length && !fluid.matchNodeToVNode(children[found], vchild)) {
+                ++found;
+            }
+            let togo;
+            if (found < children.length) {
+                togo = children[found];
+                cursor = found + 1;
+            } else {
+                togo = undefined;
+            }
+            return togo;
+        });
+    };
+
+    /**
      * Match up the vnodes which are to be the children of an element with the nodes which it currently holds and which
      * may be reused for them, removing any others which this rendering owns. A rendering owns the nodes it created,
      * and, on the first rendering of an element which already has children, e.g. markup written by an earlier static
      * rendering, those which it claims from them. Any node which it does not own, e.g. one added by a widget loader or
-     * browser extension, is left in place and alone. On the first rendering the children are claimed by position,
-     * since the markup is expected to have been rendered from the same template. Thereafter, owned nodes are matched to
+     * browser extension, is left in place and alone. On the first rendering the markup is expected to have been
+     * rendered from the same template, and its children are aligned with the vnodes in order - should every vnode find
+     * its node, any other children were inserted by others, e.g. a stylesheet prepended to <head> by a widget's script,
+     * and are left alone, as are nodes added later. Should any vnode find none, the markup differs from the template,
+     * and its children are instead claimed by position, any left over removed. Thereafter, owned nodes are matched to
      * vnodes by key where they have one, so that a node is reused by the same list member or block however the list
      * is reordered or grows, and other nodes by position amongst the unkeyed ones.
      * @param {Element} element - The element whose children are being reconciled
@@ -3907,8 +4030,17 @@ const fluidViewScope = function (fluid) {
                 return candidate && fluid.matchNodeToVNode(candidate, vchild) ? candidate : undefined;
             });
         } else {
-            owned = children;
-            assigned = vchildren.map((vchild, i) => children[i] && fluid.matchNodeToVNode(children[i], vchild) ? children[i] : undefined);
+            // Claiming by position would put every node after one inserted amongst the markup to the wrong vnode - each
+            // then rewritten, e.g. a <link> refetching its stylesheet under another href
+            const aligned = fluid.alignChildNodes(children, vchildren);
+            // An element rendering nothing has no markup of its own by which to tell others' - all is taken as stale
+            if (vchildren.length > 0 && aligned.every(node => node)) {
+                assigned = aligned;
+                owned = aligned;
+            } else {
+                assigned = vchildren.map((vchild, i) => children[i] && fluid.matchNodeToVNode(children[i], vchild) ? children[i] : undefined);
+                owned = children;
+            }
         }
         const reused = new Set(assigned);
         owned.filter(node => !reused.has(node)).forEach(node => node.remove());
@@ -3977,6 +4109,19 @@ const fluidViewScope = function (fluid) {
         fluid.bindDom(vnode, element); // Will assign to elementSignal and allocate binding effects
         if (vnode.text !== undefined && !fluid.isSignal(vnode.text) && vnode.text !== element.nodeValue) {
             element.nodeValue = vnode.text;
+        }
+        // A text node whose text interpolates values, e.g. "@{author.name}", is marked, so that an editor of what renders
+        // it can tell it from text written literally in the template - see fluid.staticEditing's in-place framing
+        // Its text as the template writes it, references and all, is recorded with it, and the range of the template's
+        // text it was parsed from, so that the editor may find where in the template it is rendered from. The range
+        // indexes the text the template was parsed from - for an SFC's <template>, the whole SFC - as it then stood
+        if (vnode.text !== undefined) {
+            element.flBound = fluid.isSignal(vnode.text);
+            element.flTemplateText = element.flBound ? vnode.text.$source : vnode.text;
+            element.flTemplateRange = vnode.start !== undefined && vnode.end !== undefined ? {start: vnode.start, end: vnode.end} : undefined;
+            // The live references the text interpolates, in order - each a signal which `fluid.terminalSiteOf` traces to
+            // the site holding its value, so that an editor may tell where the value is written
+            element.flTemplateTokens = element.flBound ? vnode.text.$tokens.filter(token => !fluid.isPrimitive(token)) : undefined;
         }
         if (vnode.attrs !== undefined || vnode.defaultAttrs !== undefined) {
             fluid.patchAttrs(vnode, element, isRoot);
@@ -4555,6 +4700,7 @@ const fluidViewScope = function (fluid) {
                     const [firstLayer, ...restLayers] = layers;
                     const potentia = fluid.attrsToPotentia(fluid.elementAttrs(element));
                     const instance = fluid.initFreeComponent(firstLayer, {
+                        interiorText: fluid.elementInteriorText(element),
                         ...potentia,
                         $layers: restLayers,
                         view: {

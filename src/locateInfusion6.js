@@ -54,14 +54,28 @@ infusion6.resolve = function (relPath) {
 };
 
 /**
+ * Find the cache of the browser downloaded on installation of the puppeteer which Infusion 6's test support will load -
+ * that beside the node_modules holding it, as configured by the .puppeteerrc.cjs of the checkout which installed it.
+ * This is this checkout's own cache when Infusion 6 is installed by npm, but that of another checkout of Infusion 6
+ * named by moduleOverrides.json5, whose own puppeteer may want a different browser.
+ * @return {String} The absolute path of the cache
+ */
+infusion6.puppeteerCacheDir = function () {
+    const puppeteerPackage = require.resolve("puppeteer/package.json", {paths: [infusion6.dir()]});
+    // .../node_modules/puppeteer/package.json -> .../node_modules
+    const nodeModules = path.dirname(path.dirname(puppeteerPackage));
+    return path.join(nodeModules, ".cache", "puppeteer");
+};
+
+/**
  * Require a module of Infusion 6's test support, such as its demo runner, ensuring first that puppeteer finds the
- * browser it downloaded on installation into this checkout - see .puppeteerrc.cjs
+ * browser it downloaded on installation - see infusion6.puppeteerCacheDir and .puppeteerrc.cjs
  * @param {String} relPath - The path of the module within Infusion 6
  * @return {any} The module's exports
  */
 infusion6.requireTestSupport = function (relPath) {
     if (!process.env.PUPPETEER_CACHE_DIR) {
-        process.env.PUPPETEER_CACHE_DIR = path.join(infusion6.projectDir, "node_modules", ".cache", "puppeteer");
+        process.env.PUPPETEER_CACHE_DIR = infusion6.puppeteerCacheDir();
     }
     return require(infusion6.resolve(relPath));
 };

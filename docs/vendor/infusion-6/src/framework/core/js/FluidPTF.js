@@ -169,6 +169,8 @@ const fluidPTFScope = function (fluid) {
      * @property {PTFPart[]} [parts] - For a part which is itself a multipart entity, its nested parts. When encoding, these
      * are supplied in place of `body`
      * @property {Object<String, String>} [headers] - All headers of a decoded part, keyed by lower-cased header name
+     * @property {String} [target] - The part's `Target` header, naming what it acts on, e.g. "selection:s1" - written on
+     * encoding, and read on decoding
      */
 
     /**
@@ -378,35 +380,153 @@ const fluidPTFScope = function (fluid) {
         return boundary;
     };
 
+    // The longest line a PTF document encoded for transport holds - see fluid.ptf.encodeForTransport. Messaging and
+    // mail clients may wrap text at 76 characters or fewer, as plain-text mail is written (RFC 3676), and 72 leaves a
+    // margin
+    fluid.ptf.transportLineWidth = 72;
+
+    /**
+     * Encode text as quoted-printable (RFC 2045 section 6.7), so that it passes unharmed through a transport which
+     * treats it as plain-text mail - wrapping long lines, and "space-stuffing" those beginning with a space, `>` or
+     * `From ` (RFC 3676), or stripping trailing whitespace. Each line is at most `fluid.ptf.transportLineWidth`
+     * characters, longer ones broken by soft line breaks, a trailing `=`. `=`, control characters and every byte of a
+     * character beyond ASCII are written as `=XX`, as are whitespace ending a line, and a space, tab, `>` or `.`
+     * beginning one, or the `F` of a `From ` beginning one, so that no line begins with anything a transport would
+     * stuff. Line breaks are kept as they are
+     * @param {String} text - The text
+     * @return {String} The text, encoded
+     */
+    fluid.ptf.encodeQuotedPrintable = function (text) {
+        const width = fluid.ptf.transportLineWidth;
+        const hex = byte => "=" + byte.toString(16).toUpperCase().padStart(2, "0");
+        const encoder = new TextEncoder();
+        return text.split("\n").map(line => {
+            const bytes = encoder.encode(line);
+            const isWhite = byte => byte === 0x20 || byte === 0x09;
+            // Whether the byte at index i would begin a line which a transport might stuff
+            const stuffable = i => isWhite(bytes[i]) || bytes[i] === 0x3E || bytes[i] === 0x2E ||
+                bytes[i] === 0x46 && new TextDecoder().decode(bytes.slice(i, i + 5)) === "From ";
+            const tokens = [...bytes].map((byte, i) => {
+                const safe = byte >= 33 && byte <= 126 && byte !== 0x3D || isWhite(byte) && i < bytes.length - 1;
+                return {byte, text: safe ? String.fromCharCode(byte) : hex(byte), index: i};
+            });
+            const out = [];
+            let current = "";
+            tokens.forEach(token => {
+                const starting = current === "";
+                const text = starting && stuffable(token.index) ? hex(token.byte) : token.text;
+                // A soft line break takes one character, "="
+                if (!starting && current.length + text.length > width - 1) {
+                    out.push(current + "=");
+                    current = stuffable(token.index) ? hex(token.byte) : token.text;
+                } else {
+                    current += text;
+                }
+            });
+            out.push(current);
+            return out.join("\n");
+        }).join("\n");
+    };
+
+    /**
+     * Decode quoted-printable text - see `fluid.ptf.encodeQuotedPrintable`. Whitespace a transport added at the end of
+     * a line is disregarded, as RFC 2045 requires
+     * @param {String} text - The encoded text, with LF line endings
+     * @return {String} The text, decoded
+     */
+    fluid.ptf.decodeQuotedPrintable = function (text) {
+        const encoder = new TextEncoder();
+        const bytes = [];
+        const lines = text.split("\n");
+        lines.forEach((rawLine, index) => {
+            const line = rawLine.replace(/[ \t]+$/, "");
+            const soft = line.endsWith("=");
+            const content = soft ? line.substring(0, line.length - 1) : line;
+            for (let i = 0; i < content.length; ++i) {
+                const escape = content[i] === "=" ? /^[0-9A-Fa-f]{2}$/.exec(content.substring(i + 1, i + 3)) : null;
+                if (escape) {
+                    bytes.push(parseInt(escape[0], 16));
+                    i += 2;
+                } else {
+                    bytes.push(...encoder.encode(content[i]));
+                }
+            }
+            if (!soft && index < lines.length - 1) {
+                bytes.push(0x0A);
+            }
+        });
+        return new TextDecoder().decode(new Uint8Array(bytes));
+    };
+
+    /**
+     * Fold a header line longer than `fluid.ptf.transportLineWidth` at the separators of its parameters, `; `, as
+     * RFC 5322 folds headers - each continuation line beginning with whitespace, so that `fluid.ptf.parseHeaders`
+     * joins it again
+     * @param {String} line - The header line
+     * @return {String} The line, folded if need be
+     */
+    fluid.ptf.foldHeader = function (line) {
+        let togo = line;
+        if (line.length > fluid.ptf.transportLineWidth) {
+            togo = line.split("; ").join(";\n ");
+        }
+        return togo;
+    };
+
+    /**
+     * Wrap prose, e.g. a document's preamble, at word boundaries to lines of at most `fluid.ptf.transportLineWidth`
+     * characters, so that a transport has no cause to wrap it
+     * @param {String} text - The prose
+     * @return {String} The prose, wrapped
+     */
+    fluid.ptf.wrapProse = function (text) {
+        return text.split("\n").map(line => line.split(" ").reduce((lines, word) => {
+            const last = lines[lines.length - 1];
+            if (last !== "" && last.length + 1 + word.length > fluid.ptf.transportLineWidth) {
+                lines.push(word);
+            } else {
+                lines[lines.length - 1] = last === "" ? word : last + " " + word;
+            }
+            return lines;
+        }, [""]).join("\n")).join("\n");
+    };
+
     /**
      * Encode a set of parts as the body of a multipart entity. A part holding nested `parts` rather than a `body` is
      * encoded as a nested multipart entity with its own boundary, as described in RFC 2046 section 5.1.1.
      * @param {PTFPart[]} parts - The parts to be encoded
      * @param {String} [preamble] - Text to be placed before the first part, which is ignored on decoding
+     * @param {Object} [options] - Options, as for `fluid.ptf.encode`
      * @return {Object} A record with members `boundary` holding the allocated boundary and `body` holding the encoded body
      */
-    fluid.ptf.encodeBody = function (parts, preamble) {
+    fluid.ptf.encodeBody = function (parts, preamble, options = {}) {
+        const quoted = options.transferEncoding === "quoted-printable";
+        const header = quoted ? fluid.ptf.foldHeader : fluid.identity;
         const encoded = parts.map(part => {
             let togo;
             if (part.parts) {
-                const nested = fluid.ptf.encodeBody(part.parts);
+                const nested = fluid.ptf.encodeBody(part.parts, undefined, options);
                 togo = {contentType: `multipart/mixed; boundary="${nested.boundary}"`, body: nested.body};
             } else {
-                togo = {contentType: `${part.contentType}; charset=utf-8`, body: part.body};
+                togo = {contentType: `${part.contentType}; charset=utf-8`, body: quoted ? fluid.ptf.encodeQuotedPrintable(part.body) : part.body,
+                    transferEncoding: quoted ? "quoted-printable" : null};
             }
             return togo;
         });
         const boundary = fluid.ptf.allocateBoundary(encoded.map(rec => rec.body));
         const blocks = parts.map((part, i) =>
             `--${boundary}\n` +
-            `Content-Type: ${encoded[i].contentType}\n` +
-            `Content-Disposition: attachment; filename=${JSON.stringify(part.filename)}\n` +
+            header(`Content-Type: ${encoded[i].contentType}`) + "\n" +
+            (encoded[i].transferEncoding ? `Content-Transfer-Encoding: ${encoded[i].transferEncoding}\n` : "") +
+            header(`Content-Disposition: attachment; filename=${JSON.stringify(part.filename)}`) + "\n" +
             `Content-Description: ${part.kind}\n` +
+            (part.target ? header(`Target: ${part.target}`) + "\n" : "") +
             "\n" +
             // The line break preceding each delimiter belongs to the delimiter rather than the body
             encoded[i].body + "\n"
         );
-        const body = (preamble ? preamble + "\n" : "") + blocks.join("") + `--${boundary}--`;
+        const writtenPreamble = preamble && quoted ? fluid.ptf.wrapProse(preamble) : preamble;
+        const body = (writtenPreamble ? writtenPreamble + "\n" : "") + blocks.join("") + `--${boundary}--`;
         return {boundary, body};
     };
 
@@ -415,14 +535,31 @@ const fluidPTFScope = function (fluid) {
      * that the document can be read and edited as ordinary text - `fluid.ptf.decode` accepts either.
      * @param {PTFPart[]} parts - The parts to be encoded
      * @param {String} [preamble] - Text to be placed before the first part, defaulting to `fluid.ptf.preamble`
+     * @param {Object} [options] - Options
+     * @param {String} [options.transferEncoding] - "quoted-printable" to encode the body of each part so - see
+     * `fluid.ptf.encodeForTransport`. By default each body is written as it stands
      * @return {String} The text of the PTF document
      */
-    fluid.ptf.encode = function (parts, preamble = fluid.ptf.preamble) {
-        const {boundary, body} = fluid.ptf.encodeBody(parts, preamble);
+    fluid.ptf.encode = function (parts, preamble = fluid.ptf.preamble, options) {
+        const {boundary, body} = fluid.ptf.encodeBody(parts, preamble, options);
         return "MIME-Version: 1.0\n" +
             `Content-Type: multipart/mixed; boundary="${boundary}"\n` +
             "\n" +
             body + "\n";
+    };
+
+    /**
+     * Encode a set of parts as a PTF document which is to leave this browser as text, e.g. copied to the clipboard or
+     * dragged out, and may pass through a messaging or mail client - each part's body quoted-printable, its headers
+     * folded and its preamble wrapped, so that every line is short enough to be left unwrapped, and none begins or
+     * ends with anything a transport might add to or strip. A document which only this browser or an AI reads is
+     * encoded with `fluid.ptf.encode`, legible as it stands. `fluid.ptf.decode` decodes either
+     * @param {PTFPart[]} parts - The parts to be encoded
+     * @param {String} [preamble] - Text to be placed before the first part, defaulting to `fluid.ptf.preamble`
+     * @return {String} The text of the PTF document
+     */
+    fluid.ptf.encodeForTransport = function (parts, preamble = fluid.ptf.preamble) {
+        return fluid.ptf.encode(parts, preamble, {transferEncoding: "quoted-printable"});
     };
 
     /**
@@ -541,13 +678,17 @@ const fluidPTFScope = function (fluid) {
             const split = fluid.ptf.splitHeaders(partText);
             const contentType = fluid.ptf.parseHeaderValue(split.headers["content-type"] || "text/plain");
             const disposition = fluid.ptf.parseHeaderValue(split.headers["content-disposition"]);
+            const transferEncoding = (split.headers["content-transfer-encoding"] || "").trim().toLowerCase();
             const part = {
                 kind: (split.headers["content-description"] || "").trim().toLowerCase(),
                 contentType: contentType.value,
                 filename: disposition.params.filename,
-                body: split.body,
+                body: transferEncoding === "quoted-printable" ? fluid.ptf.decodeQuotedPrintable(split.body) : split.body,
                 headers: split.headers
             };
+            if (split.headers.target) {
+                part.target = split.headers.target.trim();
+            }
             if (contentType.value.startsWith("multipart/") && contentType.params.boundary) {
                 part.parts = fluid.ptf.decodeBody(split.body, contentType.params.boundary);
             }
@@ -675,6 +816,19 @@ const fluidPTFScope = function (fluid) {
      */
     fluid.ptf.isRootPotentiaPart = function (part) {
         return part.kind === "potentia" && fluid.ptf.filenameToSegs(part.filename).length === 0;
+    };
+
+    /**
+     * Find the parts of the one component a PTF document transmits. A host such as tldraw wraps each component it
+     * transmits in a nested document of kind "component" - see widgetToPart in tldraw-clipboard.js - so a document
+     * with no root potentia of its own, holding exactly one such component, is read as that component.
+     * @param {PTFPart[]} parts - The decoded parts of the PTF document
+     * @return {PTFPart[]} The parts of the component it transmits - those of its single nested component if it is
+     * wrapped, or else the parts themselves
+     */
+    fluid.ptf.componentParts = function (parts) {
+        const nested = parts.filter(part => part.kind === "component" && part.parts);
+        return !parts.some(fluid.ptf.isRootPotentiaPart) && nested.length === 1 ? nested[0].parts : parts;
     };
 
     /**

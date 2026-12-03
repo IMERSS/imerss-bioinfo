@@ -2291,6 +2291,58 @@ const $fluidILScope = function (fluid) {
      * @return {Function} A disposer function for the created effect. The function object includes a `$variety` property set to `"$effect"`.
      */
     fluid.expandEffectRecord = function (record, shadow, segs) {
+        let togo;
+        if (fluid.isClientOnlyEffect(shadow, segs)) {
+            togo = fluid.inertEffect(shadow, segs);
+        } else {
+            togo = fluid.expandLiveEffectRecord(record, shadow, segs);
+        }
+        return togo;
+    };
+
+    /**
+     * Determine whether an effect is not to be run in this host since it is written by a layer whose Single File
+     * Component holds a script for the browser alone, which this host, e.g. a static build, does not evaluate - such an
+     * effect may rely on what the script defines, e.g. a global `window.Chart`, and so either fail or, polling for it,
+     * never finish. Its rendering is left to the browser - see fluid.clientScriptLayers
+     * @param {Shadow} shadow - The shadow of the effect's component
+     * @param {String[]} segs - The path of the effect in its component
+     * @return {Boolean} `true` if the effect is not to be run
+     */
+    fluid.isClientOnlyEffect = function (shadow, segs) {
+        let togo = false;
+        if (fluid.clientScriptLayers && fluid.clientScriptLayers.size > 0 && !fluid.hostEvaluatesClientScripts()) {
+            const layerName = fluid.layerForSite({shadow, segs});
+            togo = !!layerName && fluid.clientScriptLayers.has(layerName);
+        }
+        return togo;
+    };
+
+    /**
+     * Make an effect which does nothing, standing in for one which is not to be run in this host - see
+     * fluid.isClientOnlyEffect
+     * @param {Shadow} shadow - The shadow of the effect's component
+     * @param {String[]} segs - The path of the effect in its component
+     * @return {Function} A disposer function for the effect, with `$variety` "$effect"
+     */
+    fluid.inertEffect = function (shadow, segs) {
+        const layerName = fluid.layerForSite({shadow, segs});
+        const togo = fluid.cell.effect(fluid.identity, [], {
+            name: `$effect at path ${segs} of component at path ${shadow.path}, not run since layer ${layerName} has a script for the browser alone`});
+        togo.$variety = "$effect";
+        fluid.log("Not running effect at path " + segs.join(".") + " of component at " + shadow.path + " - its layer " +
+            layerName + " has a script for the browser alone, which this host does not evaluate");
+        return togo;
+    };
+
+    /**
+     * Expand an effect-style function record into a reactive effect which runs - see fluid.expandEffectRecord
+     * @param {FuncRecord} record - The record describing the effect-style function
+     * @param {Shadow} shadow - The current component's shadow record
+     * @param {String[]} segs - The path where this effect record appears in its component
+     * @return {Function} A disposer function for the created effect, with `$variety` "$effect"
+     */
+    fluid.expandLiveEffectRecord = function (record, shadow, segs) {
         const {func, resolvedArgs} = fluid.resolveFuncRecord(record, shadow, [...segs, "$effect"]);
         const dispatch = fluid.makeFuncDispatcher(func);
         // Any cell the effect sets is marked with its declared source, e.g. "self" for changes it makes on behalf of its
@@ -3045,7 +3097,11 @@ const $fluidILScope = function (fluid) {
                 };
 
                 let togo;
-                if (Array.isArray(source)) {
+                // A source computed from a component's material, e.g. by a $compute returning an array it was given,
+                // may be a proxy onto that material, which is not itself an Array - see fluid.proxyMat. Its shape is
+                // judged by the material it fronts, and its entries read through it, keeping their provenance
+                const material = fluid.unwrapProxy(source);
+                if (Array.isArray(material)) {
                     togo = source.map((value, index) => pushSubcomponentPotentia(value, index, index, source.length));
                 } else if (fluid.isPlainObject(source)) {
                     const entries = fluid.orderKeyedRecords(source);
@@ -3074,6 +3130,10 @@ const $fluidILScope = function (fluid) {
             const listComputer = fluid.pushSubcomponentPotentia(shadow, key, [{expanded: listLayer, mergeRecordName: sourceLayer}]);
             // This gets read from the componentList computed scope above
             listShadow = listComputer.shadow;
+            // Recorded so that the site of what a member's iteration variable holds may be found within the source, even
+            // where the source is computed, and so lends its elements no site of their own - see fluid.staticEditing
+            listShadow.forRecord = forRecord;
+            listShadow.forSource = sourceSignal;
             const effectKey = "listComponent-" + segs.join(".");
             // Cod reactivity to keep component list in sync with source signal
             shadow.frameworkEffects[effectKey] = fluid.cell.effect( () => {
@@ -4032,8 +4092,11 @@ const $fluidILScope = function (fluid) {
         });
     };
 
-    fluid.mutatingArrayMethods = Object.fromEntries(["copyWithin", "fill", "pop", "push",
-        "reverse", "shift", "sort", "splice", "unshift"].map(key => [key, true]));
+    // Read by a proxy onto an array for each method called on it, and so holding no prototype, whose members such as
+    // "toString" would otherwise be taken for mutating methods - String(array) would then write the array back to its
+    // site, re-merging its component, which may re-render the array in turn, without end
+    fluid.mutatingArrayMethods = Object.assign(Object.create(null), Object.fromEntries(["copyWithin", "fill", "pop", "push",
+        "reverse", "shift", "sort", "splice", "unshift"].map(key => [key, true])));
 
     /**
      * "Follow fish upstream" - trace a signal held at a component member through its chain of `$sitedRef`s to the
@@ -4249,7 +4312,13 @@ const $fluidILScope = function (fluid) {
                     return Reflect.ownKeys(Object(fluid.deSignalSoft(target) ?? {}));
                 },
                 getOwnPropertyDescriptor: function (target, prop) {
-                    return Reflect.getOwnPropertyDescriptor(Object(fluid.deSignalSoft(target) ?? {}), prop);
+                    const descriptor = Reflect.getOwnPropertyDescriptor(Object(fluid.deSignalSoft(target) ?? {}), prop);
+                    // A proxy may report a property non-configurable only if its target holds it so - the target here
+                    // is the signal, not the material, e.g. an array, whose `length` is non-configurable
+                    if (descriptor && !descriptor.configurable && !Reflect.getOwnPropertyDescriptor(target, prop)) {
+                        descriptor.configurable = true;
+                    }
+                    return descriptor;
                 },
                 getPrototypeOf: () => {
                     const deTarget = fluid.deSignalSoft(target);

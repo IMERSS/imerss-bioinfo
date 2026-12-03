@@ -26,3 +26,10 @@ Wintercreek Nursery.csv
 
 All Nurseries.csv
     Merge of the above files with a leading Nursery column
+
+Grow_Natives_Complete_Collection_20261203.csv
+    OregonFlora's Grow Natives collection, downloaded 2026-12-03
+
+All Nurseries-assigned-taxa.csv
+    Columns OregonNativeTaxonId and GrowNative added by ../../../../src/oregonFloraLookup.js, which looks up each taxon
+    in OregonFlora's search API and verifies the garden page of each Grow Native

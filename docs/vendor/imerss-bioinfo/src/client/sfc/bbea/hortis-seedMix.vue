@@ -8,6 +8,7 @@
 <script src="../../js/i6/libreMap.js"></script>
 <script src="../../js/i6/bbea/imerss-bbea.js"></script>
 <script src="../../js/i6/filters.js"></script>
+<script src="../../js/i6/bbea/ecoregions.js"></script>
 <script>
 "use strict";
 
@@ -25,12 +26,30 @@ fluid.def("hortis.seedMix", {
     siteFilters: "{vizLoader hortis.siteFilter}",
     obsFilters: "{vizLoader hortis.obsFilter}",
     siteDefined: "$compute:hortis.seedMix.siteDefined({self}.siteFilters)",
-    // Observations passing every filter other than those selecting a place, e.g. of phenology or elevation - the data
-    // over which the network of plants and their bees is drawn, which so answers to all the filters but the site
+    // The region fields holding the ecoregion of each record - a record of the US by its Level III ecoregion, one of
+    // British Columbia by its ecoprovince
+    ecoregionFields: ["US Ecoregions Level III", "BC Ecoprovinces"],
+    // The tiling of the data's extent by its ecoregions, if its package holds one, and the ecoregions touched by each
+    // region - see ecoregions.js
+    ecoregionTiling: "$compute:hortis.seedMix.ecoregionTiling({self}.pkg)",
+    regionEcoregions: "$compute:hortis.ecoregions.regionEcoregions({vizLoader}.regionIndirectionRows)",
+    // The ecoregions of the site, or null if no site is defined, or one is of a whole state, or none can be found - see
+    // hortis.seedMix.siteEcoregions
+    siteEcoregions: "$compute:hortis.seedMix.siteEcoregions({self}.siteFilters, {self}.regionEcoregions, {self}.ecoregionTiling)",
+    ecoregionPredicates: {
+        $compute: {
+            func: "hortis.ecoregions.predicates",
+            args: ["{self}.siteEcoregions", "{vizLoader}.regionIndirectionRows", "{self}.ecoregionFields"],
+            equiv: "hortis.obsFilters.samePredicates"
+        }
+    },
+    // Observations passing every filter other than those selecting a place, e.g. of phenology or elevation, and lying
+    // within the ecoregions of the site, if it has any - the data over which the network of plants and their bees is
+    // drawn, which so answers to all the filters but the site, and to the site only through its ecoregions
     contextPredicates: {
         $compute: {
             func: "hortis.seedMix.contextPredicates",
-            args: ["{self}.obsFilters"],
+            args: ["{self}.obsFilters", "{self}.ecoregionPredicates"],
             equiv: "hortis.obsFilters.samePredicates"
         }
     },
@@ -40,7 +59,13 @@ fluid.def("hortis.seedMix", {
     established: "$compute:hortis.seedMix.computeEstablished({self}.pkg, {self}.siteObs, {self}.rowById, {self}.siteDefined)",
     // The plants introduced in the states of the site, or of the observations if no site is defined - listed apart
     introduced: "$compute:hortis.seedMix.computeIntroduced({self}.pkg, {self}.network, {self}.siteDefined, {self}.siteObs, {self}.contextObs)",
-    note: "$compute:hortis.seedMix.note({self}.established)",
+    // `true` if only native plants are listed and counted in the mix - the default - or `false` if introduced plants
+    // are too, listed in a section of their own. Chosen by the radio buttons above the list
+    nativeOnly: true,
+    allPlants: "$compute:hortis.seedMix.not({self}.nativeOnly)",
+    // The plants left out of the mix - the introduced plants, whilst only native plants are chosen
+    excluded: "$compute:hortis.seedMix.excluded({self}.nativeOnly, {self}.introduced)",
+    note: "$compute:hortis.seedMix.note({self}.established, {self}.siteEcoregions)",
     // Hashes to true of the ids of established plants which the user has unticked, and of further plants they have ticked
     removed: {
         $reactiveRoot: {}
@@ -57,12 +82,12 @@ fluid.def("hortis.seedMix", {
     showAll: false,
     // Bumped to rerender the plant list when the selection is reset
     listVersion: 0,
-    output: "$compute:hortis.seedMix.output({self}.active, {self}.network, {self}.established, {self}.removed, {self}.added)",
+    output: "$compute:hortis.seedMix.output({self}.active, {self}.network, {self}.established, {self}.removed, {self}.added, {self}.excluded)",
     listSlot: {
         $component: {
             $layers: "hortis.verbatimSlot",
             markup: `$compute:hortis.seedMix.listMarkup({seedMix}, {seedMix}.active, {seedMix}.network, {seedMix}.established,
-                {seedMix}.introduced, {seedMix}.plantAnnotations, {seedMix}.query, {seedMix}.showAll, {seedMix}.listVersion)`
+                {seedMix}.introduced, {seedMix}.nativeOnly, {seedMix}.plantAnnotations, {seedMix}.query, {seedMix}.showAll, {seedMix}.listVersion)`
         }
     },
     readSlot: {
@@ -78,7 +103,7 @@ fluid.def("hortis.seedMix", {
         }
     },
     // The bees the mix supports, as rows of a taxon list - see hortis.taxonListView.computeRows
-    supportedRows: "$compute:hortis.seedMix.supportedRows({self}.active, {self}.network, {self}.established, {self}.removed, {self}.added)",
+    supportedRows: "$compute:hortis.seedMix.supportedRows({self}.active, {self}.network, {self}.established, {self}.removed, {self}.added, {self}.excluded)",
     // The bees the mix supports, beneath the chart of support by family, as the Bee list shows them, always by family
     beeList: {
         $component: {
@@ -104,7 +129,7 @@ fluid.def("hortis.seedMix", {
             }
         }
     },
-    download: "$method:hortis.seedMix.download({self}.network, {self}.established, {self}.introduced, {self}.removed, {self}.added)"
+    download: "$method:hortis.seedMix.download({self}.network, {self}.established, {self}.introduced, {self}.removed, {self}.added, {self}.excluded)"
 });
 
 /**
@@ -119,12 +144,39 @@ hortis.seedMix.siteDefined = function (siteFilters) {
 
 /**
  * Gather the predicates of every active filter of the observations other than those selecting a place - see
- * hortis.obsFilters.predicates.
+ * hortis.obsFilters.predicates - together with those selecting the records of the site's ecoregions.
  * @param {Component[]} obsFilters - All the filters of the observations
+ * @param {Object[]} ecoregionPredicates - The predicates selecting the records of the site's ecoregions, if any
  * @return {Object[]} The predicates, bare
  */
-hortis.seedMix.contextPredicates = function (obsFilters) {
-    return hortis.obsFilters.predicates(obsFilters.filter(filterComp => !fluid.hasLayer(filterComp, "hortis.siteFilter")));
+hortis.seedMix.contextPredicates = function (obsFilters, ecoregionPredicates) {
+    return [...hortis.obsFilters.predicates(obsFilters.filter(filterComp => !fluid.hasLayer(filterComp, "hortis.siteFilter"))),
+        ...fluid.unwrapProxy(ecoregionPredicates)];
+};
+
+/**
+ * Parse the tiling of a data package's extent by its ecoregions, if it holds one.
+ * @param {VizPackage} pkg - The data package
+ * @return {Object[]|null} The tiles, as parsed by hortis.ecoregions.parseTiling, or null if it holds no tiling
+ */
+hortis.seedMix.ecoregionTiling = function (pkg) {
+    const table = fluid.unwrapProxy(pkg).tables.ecoregionTiling;
+    return table ? hortis.ecoregions.parseTiling(hortis.viz.toRows(table)) : null;
+};
+
+/**
+ * Compute the ecoregions of the site chosen by the filters which select a place - see hortis.ecoregions.ofPredicates.
+ * A site touching no ecoregion, e.g. a polygon drawn at sea, is not constrained to any.
+ * @param {Component[]} siteFilters - The filters selecting a place
+ * @param {Map<String, Map<String, String[]>>} regionEcoregions - The ecoregions touched by each region - see
+ * hortis.ecoregions.regionEcoregions
+ * @param {Object[]|null} tiling - The tiling of the data's extent by its ecoregions, or null if it has none
+ * @return {Set<String>|null} The labels of the site's ecoregions, or null if nothing constrains it to any
+ */
+hortis.seedMix.siteEcoregions = function (siteFilters, regionEcoregions, tiling) {
+    const ecoregions = hortis.ecoregions.ofPredicates(hortis.obsFilters.predicates(siteFilters), fluid.unwrapProxy(regionEcoregions),
+        fluid.unwrapProxy(tiling));
+    return ecoregions && ecoregions.size > 0 ? ecoregions : null;
 };
 
 /**
@@ -173,12 +225,13 @@ hortis.seedMix.computeNetwork = function (pkg, allObs, rowById) {
  * @param {Set<String>} established - The ids of the plants established on the site
  * @param {Object<String, Boolean>} removedHash - The established plants which the user has unticked
  * @param {Object<String, Boolean>} addedHash - The further plants which the user has ticked
+ * @param {Set<String>} excluded - The plants left out of the mix, whether ticked or not
  * @return {Object[]} The rows, as for `hortis.taxonListView.computeRows`
  */
-hortis.seedMix.supportedRows = function (active, network, established, removedHash, addedHash) {
+hortis.seedMix.supportedRows = function (active, network, established, removedHash, addedHash, excluded) {
     const counts = new Map();
     if (active) {
-        const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash));
+        const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash), excluded);
         mix.forEach(id => network.plants.get(id)?.beeCounts.forEach((count, beeId) => counts.set(beeId, (counts.get(beeId) || 0) + count)));
     }
     return [...counts].map(([beeId, count]) => {
@@ -247,12 +300,31 @@ hortis.seedMix.computeIntroduced = function (pkg, network, siteDefined, siteObs,
  * @param {Set<String>} established - Ids of plants established on the site
  * @param {Set<String>} removed - Ids of established plants the user has unticked
  * @param {Set<String>} added - Ids of further plants the user has ticked
+ * @param {Set<String>} [excluded] - Ids of plants left out of the mix, whether ticked or not - see hortis.seedMix.excluded
  * @return {Set<String>} Ids of the plants in the mix
  */
-hortis.seedMix.mix = function (established, removed, added) {
+hortis.seedMix.mix = function (established, removed, added, excluded = new Set()) {
     const mix = new Set([...established].filter(id => !removed.has(id)));
     added.forEach(id => mix.add(id));
+    excluded.forEach(id => mix.delete(id));
     return mix;
+};
+
+/**
+ * Negate a boolean.
+ * @param {Boolean} value - The boolean
+ * @return {Boolean} Its negation
+ */
+hortis.seedMix.not = value => !value;
+
+/**
+ * Compute the plants left out of the mix - the introduced plants, if only native plants are chosen.
+ * @param {Boolean} nativeOnly - `true` if only native plants are chosen
+ * @param {Set<String>} introduced - The ids of the introduced plants - see hortis.seedMix.computeIntroduced
+ * @return {Set<String>} The ids of the plants left out
+ */
+hortis.seedMix.excluded = function (nativeOnly, introduced) {
+    return nativeOnly ? fluid.unwrapProxy(introduced) : new Set();
 };
 
 /**
@@ -323,9 +395,9 @@ hortis.seedMix.updateHash = function (hash, id, present) {
     return togo;
 };
 
-hortis.seedMix.download = function (network, established, introduced, removedHash, addedHash) {
-    const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash));
-    const ids = new Set([...established, ...mix]);
+hortis.seedMix.download = function (network, established, introduced, removedHash, addedHash, excluded) {
+    const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash), excluded);
+    const ids = new Set([...established, ...mix].filter(id => !excluded.has(id)));
     const rows = [...ids].map(id => network.plants.get(id)).filter(plant => plant).map(plant => [
         plant.label,
         established.has(plant.id) ? "established" : "added",
@@ -339,16 +411,27 @@ hortis.seedMix.download = function (network, established, introduced, removedHas
 /** Markup of the seed mix evaluator **/
 
 /**
- * Describe how the seed mix evaluator treats the site.
+ * Describe how the seed mix evaluator treats the site, and the ecoregions to which it constrains its plants and bees.
  * @param {Set<String>} established - The ids of the plants established on the site
+ * @param {Set<String>|null} siteEcoregions - The labels of the site's ecoregions, or null if none constrain it
  * @return {String} The description
  */
-hortis.seedMix.note = function (established) {
-    return established.size > 0 ?
-        "Plants recorded under the current filters are treated as already established on the site, and start ticked - " +
-        "untick any which will be removed. Tick further plants to model a seed mix." :
-        "No site is defined. Use the Region filter, draw a polygon on the map or click a map cell to define one, " +
-        "and plants recorded there will be listed as already established. Meanwhile, tick plants to model a seed mix.";
+hortis.seedMix.note = function (established, siteEcoregions) {
+    const labels = siteEcoregions ? [...siteEcoregions].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})) : [];
+    const named = labels.length > 0 ? " (" + labels.join(", ") + ")" : "";
+    let note;
+    if (established.size > 0) {
+        note = "Plants sampled by volunteers under your current filters appear under \"Already established on site\" and start " +
+            "ticked\u2014untick any you plan to remove. \"Available for seed mixes\" lists additional plants associated with bees " +
+            "in the same Level-3 ecoregion" + named + "; tick these to model your mix. Use this tool as a way to explore seed mix " +
+            "combinations, and reach out to us for help with complex conservation projects.";
+    } else {
+        note = "No site is defined. Use the Region filter, draw a polygon on the map or click a map cell to define one, " +
+            "and plants recorded there will be listed as already established. Meanwhile, tick plants to model a seed mix." +
+            (labels.length > 0 ? " Plants and bees are those recorded in the " +
+                hortis.plural(labels.length, "ecoregion", "ecoregions") + " of the site" + named + "." : "");
+    }
+    return note;
 };
 
 /**
@@ -359,12 +442,13 @@ hortis.seedMix.note = function (established) {
  * @param {Set<String>} established - The ids of the plants established on the site
  * @param {Set<String>} introduced - The ids of the introduced plants, which are listed apart, below the others,
  * whether established or not - see hortis.seedMix.computeIntroduced
+ * @param {Boolean} nativeOnly - `true` if only native plants are chosen, whereupon the introduced plants are not listed
  * @param {Object<String, String>} plantAnnotations - Markup to be shown beside plants, by plant species id
  * @param {String} query - The contents of the search box
  * @param {Boolean} showAll - `true` if every candidate plant is to be listed
  * @return {String} The markup of the list
  */
-hortis.seedMix.listMarkup = function (that, active, network, established, introduced, plantAnnotations, query, showAll) {
+hortis.seedMix.listMarkup = function (that, active, network, established, introduced, nativeOnly, plantAnnotations, query, showAll) {
     let markup = "";
     if (active) {
         // Read the user's ticks without depending on them, so that ticking a plant doesn't rerender the list beneath the
@@ -401,7 +485,7 @@ hortis.seedMix.listMarkup = function (that, active, network, established, introd
             `${hortis.plural(candidates.length, "further plant species", "further plant species")} recorded under the current filters, ordered by the number of bee species visiting them`) +
             `<div class="imerss-taxon-list mf-taxa-cols">${candidates.slice(0, limit).map(plant => plantMarkup(plant, added.has(plant.id))).join("")}</div>` +
             more(limit, candidates.length);
-        if (introducedPlants.length > 0) {
+        if (!nativeOnly && introducedPlants.length > 0) {
             const establishedCount = introducedPlants.filter(plant => established.has(plant.id)).length;
             markup += groupHead(`Introduced plants (${introducedPlants.length})`,
                 `${hortis.plural(introducedPlants.length, "plant species", "plant species")} recorded under the current filters which ` +
@@ -423,13 +507,14 @@ hortis.seedMix.listMarkup = function (that, active, network, established, introd
  * @param {Set<String>} established - The ids of the plants established on the site
  * @param {Object<String, Boolean>} removedHash - The established plants which the user has unticked
  * @param {Object<String, Boolean>} addedHash - The further plants which the user has ticked
+ * @param {Set<String>} excluded - The plants left out of the mix, whether ticked or not
  * @return {Object} Members `share`, the percentage of the dataset's bee species supported, `meterTitle`, describing it,
  * and `readMarkup` and `chartMarkup`, the markup of the readout and the chart of support by bee family
  */
-hortis.seedMix.output = function (active, network, established, removedHash, addedHash) {
+hortis.seedMix.output = function (active, network, established, removedHash, addedHash, excluded) {
     let togo = {share: 0, meterTitle: null, readMarkup: "", chartMarkup: ""};
     if (active) {
-        const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash));
+        const mix = hortis.seedMix.mix(established, hortis.seedMix.keySet(removedHash), hortis.seedMix.keySet(addedHash), excluded);
         const supported = new Set();
         mix.forEach(id => network.plants.get(id)?.bees.forEach(bee => supported.add(bee)));
         const all = network.beeFamily.size;
@@ -456,13 +541,16 @@ hortis.seedMix.output = function (active, network, established, removedHash, add
 };
 
 /**
- * Respond to a change within the seed mix evaluator - a plant being ticked or unticked.
+ * Respond to a change within the seed mix evaluator - a plant being ticked or unticked, or a choice of whether only
+ * native plants are listed.
  * @param {Event} event - The change event
  * @param {hortis.seedMix} that - The evaluator
  */
 hortis.seedMix.change = function (event, that) {
     const input = event.target.closest("input[data-seed]");
-    if (input) {
+    if (event.target.matches(".mf-seed-scope")) {
+        that.nativeOnly = event.target.value === "native";
+    } else if (input) {
         const id = input.dataset.seed;
         if (that.established.has(id)) {
             that.removed = hortis.seedMix.updateHash(that.removed, id, !input.checked);
@@ -525,6 +613,14 @@ hortis.seedMix.click = function (event, that) {
                     </span>
                 </div>
                 <p class="mf-seednote">@{note}</p>
+                <div class="mf-seedscope" role="radiogroup" aria-label="Plants listed">
+                    <label title="List only plants which iNaturalist does not list as introduced in the site's states">
+                        <input type="radio" class="mf-seed-scope" name="mf-seed-scope" value="native" checked="@{nativeOnly}"/> Native plants only
+                    </label>
+                    <label title="List introduced plants too, in a section of their own below the others">
+                        <input type="radio" class="mf-seed-scope" name="mf-seed-scope" value="all" checked="@{allPlants}"/> All plants
+                    </label>
+                </div>
                 <div class="imerss-combo">
                     <svg class="imerss-combo-icon" width="14" height="14" aria-hidden="true"><use href="#imerss-i-search"/></svg>
                     <input type="search" class="imerss-combo-input mf-seed-search" placeholder="Search plants" aria-label="Search plants"

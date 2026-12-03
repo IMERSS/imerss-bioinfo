@@ -174,7 +174,7 @@ QUnit.test("Seed mix evaluator", function (assert) {
 
     that.regionFacet.body.regionFilter.filterState = {"ecoregion:Cascades": true};
     fluid.cell.stabilize();
-    assert.ok(qs(".mf-seednote", seed).textContent.startsWith("Plants recorded under the current filters"), "A region defines a site");
+    assert.ok(qs(".mf-seednote", seed).textContent.startsWith("Plants sampled by volunteers under your current filters"), "A region defines a site");
     assert.ok(qs("input[data-seed=\"203\"]", seed).hasAttribute("checked"), "The plant recorded there is established and ticked");
     hortis.tests.dispatch(qs(".imerss-seed-reset", seed), "click");
     assert.deepEqual({...that.seedMix.added}, {}, "Reset clears the added plants");
@@ -212,7 +212,7 @@ QUnit.test("Seed mix evaluator answers to every filter, though only those of pla
 
     that.regionFacet.body.regionFilter.filterState = {"ecoregion:Cascades": true};
     fluid.cell.stabilize();
-    assert.ok(qs(".mf-seednote", seed).textContent.startsWith("Plants recorded under the current filters"), "A region defines a site");
+    assert.ok(qs(".mf-seednote", seed).textContent.startsWith("Plants sampled by volunteers under your current filters"), "A region defines a site");
     assert.ok(qs("input[data-seed=\"203\"]", seed).hasAttribute("checked"), "The plant recorded there in July is established and ticked");
     assert.ok(qs(".mf-seedread", seed).textContent.startsWith("1 of 1 bee species supported"), "It supports the bee recorded in July");
     that.destroy();
@@ -267,13 +267,38 @@ QUnit.test("Seed mix evaluator lists apart the plants introduced in the states o
         "A data set not of several states has no plant introduced");
 
     const that = {removed: {}, added: {"303": true}, shortListLength: 60};
-    const markup = hortis.seedMix.listMarkup(that, true, network, new Set(["203"]), new Set(["203", "303"]), {}, "", false);
-    const holder = document.createElement("div");
-    holder.innerHTML = markup;
+    const render = nativeOnly => {
+        const holder = document.createElement("div");
+        holder.innerHTML = hortis.seedMix.listMarkup(that, true, network, new Set(["203"]), new Set(["203", "303"]), nativeOnly, {}, "", false);
+        return holder;
+    };
+    const holder = render(false);
     assert.deepEqual(qsa(".mf-seedgroup", holder).map(node => node.textContent),
-        ["Available for seed mixes (1)", "Introduced plants (2)"], "The introduced plants are listed last, in a section of their own");
+        ["Available for seed mixes (1)", "Introduced plants (2)"], "With all plants chosen, the introduced plants are listed last, in a section of their own");
     assert.deepEqual(qsa(".mf-seed-introduced input[data-seed]", holder).map(input => [input.dataset.seed, input.hasAttribute("checked")]),
         [["303", true], ["203", true]], "Introduced plants keep their ticks - one added, one established on the site");
+    assert.deepEqual(qsa(".mf-seedgroup", render(true)).map(node => node.textContent), ["Available for seed mixes (1)"],
+        "With native plants only chosen, the introduced plants are not listed");
+    const excluded = hortis.seedMix.excluded(true, new Set(["203", "303"]));
+    assert.deepEqual(ids(hortis.seedMix.mix(new Set(["103", "203"]), new Set(), new Set(["303"]), excluded)), ["103"],
+        "nor counted in the mix, though ticked");
+    assert.deepEqual(ids(hortis.seedMix.mix(new Set(["103", "203"]), new Set(), new Set(["303"]), hortis.seedMix.excluded(false, new Set(["203", "303"])))),
+        ["103", "203", "303"], "With all plants chosen, they are counted");
+});
+
+QUnit.test("Seed mix evaluator lists only native plants until all plants are chosen", function (assert) {
+    const that = hortis.tests.nurseryLoader({container: hortis.tests.root()});
+    fluid.cell.stabilize();
+    hortis.tests.selectTab("seed");
+    const seed = qs(".imerss-seed-mix");
+    const [native, all] = qsa(".mf-seed-scope", seed);
+    assert.ok(that.seedMix.nativeOnly && native.hasAttribute("checked") && !all.hasAttribute("checked"), "Native plants only is chosen by default");
+    all.checked = true;
+    all.dispatchEvent(new Event("change", {bubbles: true}));
+    fluid.cell.stabilize();
+    assert.equal(that.seedMix.nativeOnly, false, "Choosing all plants is heard");
+    assert.ok(all.hasAttribute("checked") && !native.hasAttribute("checked"), "and shown");
+    that.destroy();
 });
 
 // A loader of a data set of two states, of which the plant Rosa nutkana is available from Oregon's nurseries, with
@@ -298,6 +323,22 @@ hortis.tests.makeNurseryPackage = () => hortis.viz.fromRows({
     regionIndirection: hortis.tests.nurseryRegionRows()
 });
 
+QUnit.test("A plant's mark links to its garden page, else its taxon page, else a search of OregonFlora", function (assert) {
+    const links = {
+        garden: "https://oregonflora.org/taxa/garden.php?taxon=",
+        taxon: "https://oregonflora.org/taxa/index.php?taxon=",
+        search: "https://oregonflora.org/taxa/search.php?search=",
+        idField: "oregonFloraTaxonId",
+        growNativeField: "oregonGrowNative"
+    };
+    const link = row => hortis.oregonNursery.link({iNaturalistTaxonName: "Rosa nutkana", ...row}, links);
+    assert.equal(link({oregonFloraTaxonId: "4890", oregonGrowNative: "1"}), "https://oregonflora.org/taxa/garden.php?taxon=4890",
+        "A Grow Native links to its garden page");
+    assert.equal(link({oregonFloraTaxonId: "4890", oregonGrowNative: ""}), "https://oregonflora.org/taxa/index.php?taxon=4890",
+        "Another plant known to OregonFlora links to its taxon page");
+    assert.equal(link({}), "https://oregonflora.org/taxa/search.php?search=Rosa%20nutkana", "A plant unknown to it links to a search");
+});
+
 QUnit.test("Plants available from Oregon's nurseries are marked whilst Oregon is selected", function (assert) {
     const that = hortis.tests.nurseryLoader({container: hortis.tests.root()});
     fluid.cell.stabilize();
@@ -316,5 +357,76 @@ QUnit.test("Plants available from Oregon's nurseries are marked whilst Oregon is
     that.regionFacet.body.regionFilter.filterState = {"Washington": true};
     fluid.cell.stabilize();
     assert.equal(qsa(".mf-oregon-nursery", seed).length, 0, "Selecting another state removes the marks");
+    that.destroy();
+});
+
+// A loader with hortis.umamiAnalytics laid over it, as by a published page, reporting at once
+fluid.def("hortis.tests.umamiLoader", {
+    $layers: ["hortis.tests.viewsLoader", "hortis.umamiAnalytics"],
+    umamiDelay: 0
+});
+
+QUnit.test("Changes of filters are reported to Umami, once stable, without the values of those of the map", async function (assert) {
+    const tracked = [];
+    window.umami = {track: (name, data) => tracked.push([name, data])};
+    const settle = async () => {
+        fluid.cell.stabilize();
+        await new Promise(resolve => setTimeout(resolve, 10));
+    };
+    const that = hortis.tests.umamiLoader({container: hortis.tests.root()});
+    await settle();
+    assert.deepEqual(tracked, [], "Nothing is reported whilst every filter is empty");
+
+    that.regionFacet.body.regionFilter.filterState = {"county:Benton": true};
+    that.regionFacet.body.regionFilter.filterState = {"county:Benton": true, "county:Linn": true};
+    await settle();
+    assert.deepEqual(tracked, [["filter", {filter: "region", value: "county:Benton,county:Linn"}]],
+        "A run of changes is reported once, with the state it ends in");
+
+    that.regionFacet.body.regionFilter.filterState = {"county:Benton": true, "county:Linn": true};
+    that.collectorFacet.body.collectorFilter.confirmAutocomplete("Charles Babbage");
+    await settle();
+    assert.deepEqual(tracked.slice(1), [["filter", {filter: "collector", value: "Charles Babbage"}]],
+        "An unchanged state is not reported again, and the collector is reported by name");
+
+    delete window.umami;
+    that.destroy();
+});
+
+// A loader whose regions name the ecoregions they touch, as obp-private's R/assign-region-ecoregions.R writes them -
+// Benton lies wholly within the Willamette Valley, Linn across it and the Cascades
+fluid.def("hortis.tests.ecoregionLoader", {
+    $layers: "hortis.tests.viewsLoader",
+    regionIndirectionRows: [
+        {regionField: "county", id: "Benton", label: "Benton", ecoregions: "Willamette Valley"},
+        {regionField: "county", id: "Linn", label: "Linn", ecoregions: "Cascades|Willamette Valley"},
+        {regionField: "ecoregion", id: "Cascades", label: "Cascades", ecoregions: "Cascades"},
+        {regionField: "ecoregion", id: "Willamette Valley", label: "Willamette Valley", ecoregions: "Willamette Valley"}
+    ],
+    seedMix: {
+        $component: {
+            ecoregionFields: ["ecoregion"]
+        }
+    }
+});
+
+QUnit.test("The seed mix evaluator draws only on the plants and bees of the ecoregions of the site", function (assert) {
+    const that = hortis.tests.ecoregionLoader({container: hortis.tests.root()});
+    fluid.cell.stabilize();
+    hortis.tests.selectTab("seed");
+    const seed = qs(".imerss-seed-mix");
+    const candidates = () => qsa("input[data-seed]", seed).map(input => input.dataset.seed).sort();
+    assert.deepEqual(candidates(), ["103", "203"], "With no site, every plant is a candidate");
+
+    that.regionFacet.body.regionFilter.filterState = {"county:Benton": true};
+    fluid.cell.stabilize();
+    assert.deepEqual([...that.seedMix.siteEcoregions], ["Willamette Valley"], "A county within one ecoregion constrains the site to it");
+    assert.deepEqual(candidates(), ["103"], "Only the plant recorded in the Willamette Valley is a candidate");
+    assert.deepEqual([...that.seedMix.network.beeRows.keys()].sort(), ["12", "13", "22"], "and only the bees recorded there on it");
+    assert.ok(qs(".mf-seednote", seed).textContent.includes("Level-3 ecoregion (Willamette Valley);"), "The note names the ecoregion");
+
+    that.regionFacet.body.regionFilter.filterState = {"county:Linn": true};
+    fluid.cell.stabilize();
+    assert.deepEqual(candidates(), ["103", "203"], "A county across two ecoregions draws on both");
     that.destroy();
 });

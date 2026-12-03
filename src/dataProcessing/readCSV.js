@@ -5,7 +5,6 @@
 const fluid = require("infusion");
 const csvModule = require("csv-parser");
 const fs = require("fs");
-const removeBOM = require("remove-bom-stream");
 
 const hortis = fluid.registerNamespace("hortis");
 
@@ -86,7 +85,6 @@ fluid.defaults("hortis.csvFileReader", {
 
 hortis.csvFileReader.openFileStream = function (that) {
     that.rowStream = fs.createReadStream(that.options.inputFile)
-        // .pipe(removeBOM("utf-8"))
         .pipe(csvModule(that.options.csvOptions)
         );
 };

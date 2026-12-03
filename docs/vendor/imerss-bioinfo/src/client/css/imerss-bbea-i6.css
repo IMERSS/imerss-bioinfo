@@ -830,6 +830,20 @@ label.imerss-taxon { cursor: pointer; }
     color: var(--mf-ink-2);
 }
 
+/* The choice of whether only native plants are listed */
+.mf-seedscope {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 8px 0 0;
+    font-size: 12.5px;
+}
+
+.mf-seedscope label,
+.mf-seedscope input {
+    cursor: pointer;
+}
+
 /* Scoped by .mf so as to outrank ".mf p", which would otherwise remove its margins */
 .mf .mf-seedgroup {
     margin: 18px 0 6px;

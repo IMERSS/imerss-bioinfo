@@ -386,8 +386,11 @@ QUnit.test("Phenology filter chooses months or a period of the year, exclusively
 
     assert.deepEqual({...phenology.dualRangeInput.range}, {min: 0, max: day(12, 31)},
         "The period spans the whole year, whatever the observations' days");
-    assert.deepEqual([...qsa(".imerss-phenology-period .dual-range-thumb-label")].map(label => label.textContent),
-        ["1 Jan", "31 Dec"], "Each end of the period is shown as its day of the year");
+    const values = () => qsa(".imerss-phenology-period .dual-range-values span").map(node => node.textContent);
+    assert.deepEqual(values(), ["1 Jan", "1 Jan - 31 Dec", "31 Dec"],
+        "The ends of the year, and between them the period, are shown as days of the year");
+    assert.ok(qs(".imerss-phenology-period .dual-range-holder").classList.contains("dual-range-split"),
+        "The period's thumbs lie on opposite sides of the track");
     assert.deepEqual(phenology.dualRangeInput.ticks, [...fluid.iota(12, 1).map(month => day(month, 1)), day(12, 31)],
         "A detent is marked at the first day of each month, and at the end of the year");
     assert.equal(qsa(".imerss-phenology-period .dual-range-tick").length, 13, "Each detent is rendered");
@@ -401,7 +404,7 @@ QUnit.test("Phenology filter chooses months or a period of the year, exclusively
         "Moving the input chooses a period, written through its lens to the filter's state");
     assert.equal(hash().phenology, "01-01~06-15", "The period is held in the URL as the months and days of its ends");
     assert.equal(that.filteredObs.count, 4, "Four observations fall within the period");
-    assert.equal(qs(".imerss-phenology-period .dual-range-thumb-max").textContent, "15 Jun", "The end slid shows its day");
+    assert.equal(values()[1], "1 Jan - 15 Jun", "The period shows the day slid to");
     assert.ok(months().every(input => input.disabled), "Choosing a period disables the months");
     assert.ok(!minInput.disabled, "The period's input is not disabled");
     assert.equal(phenology.filterSummary.count, 1, "The filter summarises its period");
@@ -433,6 +436,48 @@ QUnit.test("Phenology filter chooses months or a period of the year, exclusively
     that.destroy();
 });
 
+QUnit.test("Split thumbs may choose a single day, may not pass each other, and move together as the fill is dragged", async function (assert) {
+    const that = hortis.tests.bbeaLoader({container: hortis.tests.root()});
+    fluid.cell.stabilize();
+    const phenology = that.phenologyFacet.body.phenologyFilter;
+    const day = (month, date) => hortis.phenologyFilter.dayOfYear(month - 1, date);
+    const minInput = qs(".imerss-phenology-period .dual-range-min"),
+        maxInput = qs(".imerss-phenology-period .dual-range-max");
+    const span = () => qs(".imerss-phenology-period .dual-range-values span:nth-child(2)").textContent;
+    assert.ok(!qs(".imerss-elevation-filter .dual-range-holder").classList.contains("dual-range-split"),
+        "The elevation filter's thumbs lie on the track, as configured");
+
+    await hortis.tests.slideAndRest(minInput, String(day(6, 10)));
+    await hortis.tests.slideAndRest(maxInput, String(day(6, 10)));
+    assert.deepEqual(phenology.filterState.days, {lower: day(6, 10), upper: day(6, 10)}, "Both thumbs may rest on one day");
+    assert.equal(span(), "10 Jun", "A period of one day is shown as that day");
+
+    await hortis.tests.slideAndRest(maxInput, String(day(6, 1)));
+    assert.equal(+maxInput.value, day(6, 10), "The upper thumb is held at the lower thumb's value");
+    assert.deepEqual(phenology.filterState.days, {lower: day(6, 10), upper: day(6, 10)}, "The period is not inverted");
+
+    await hortis.tests.slideAndRest(maxInput, String(day(6, 20)));
+    const fill = qs(".imerss-phenology-period .dual-range-fill");
+    // The document is not laid out under node - each pixel the pointer moves is taken as a day
+    phenology.dualRangeInput.control.stepsPerPixel = () => 1;
+    const pointer = (type, x) => Object.assign(new Event(type, {bubbles: true}), {button: 0, clientX: x});
+    fill.dispatchEvent(pointer("pointerdown", 100));
+    document.dispatchEvent(pointer("pointermove", 130));
+    document.dispatchEvent(pointer("pointerup", 130));
+    await hortis.tests.rest();
+    assert.deepEqual(phenology.filterState.days, {lower: day(7, 10), upper: day(7, 20)},
+        "Dragging the fill moves the whole period, keeping its extent");
+    assert.deepEqual([+minInput.value, +maxInput.value], [day(7, 10), day(7, 20)], "Both thumbs follow the fill");
+
+    fill.dispatchEvent(pointer("pointerdown", 100));
+    document.dispatchEvent(pointer("pointermove", 500));
+    document.dispatchEvent(pointer("pointerup", 100));
+    await hortis.tests.rest();
+    assert.deepEqual(phenology.filterState.days, {lower: day(12, 31) - 10, upper: day(12, 31)},
+        "A drag past the end of the year stops there");
+    that.destroy();
+});
+
 QUnit.test("Sliding a range input filters once the thumbs come to rest, coalescing the input events", async function (assert) {
     const that = hortis.tests.bbeaLoader({container: hortis.tests.root()});
     fluid.cell.stabilize();
@@ -447,7 +492,7 @@ QUnit.test("Sliding a range input filters once the thumbs come to rest, coalesci
     };
     [1400, 1200, 1000, 950].forEach(value => hortis.tests.slide(maxInput, String(value)));
     assert.equal(elevation.dualRangeInput.range.max, 1500, "The range is not written as each input event arrives");
-    assert.equal(qs(".imerss-elevation-filter .dual-range-thumb-max").textContent.trim(), "950 m", "The label follows the thumb at once");
+    assert.equal(qs(".imerss-elevation-filter .dual-range-values span:nth-child(2)").textContent, "100 - 950 m", "The label follows the thumb at once");
     await hortis.tests.rest();
     assert.equal(elevation.dualRangeInput.range.max, 950, "The range is written once the thumbs have rested");
     assert.equal(writes, 1, "Four input events are coalesced into a single write");
@@ -574,4 +619,73 @@ QUnit.test("The region filter of a data set of several states nests each state's
     assert.deepEqual(searched.map(node => node.attrs.hidden === undefined), [true, true], "A search shows each state with a matching region");
     const bakerSearch = hortis.groupedRegionFilter.renderTree([], states, {}, {}, "baker", "Region", "control").children[0].children[2].children;
     assert.deepEqual(bakerSearch.map(node => node.attrs.hidden === undefined), [true, false], "and hides each state without one");
+});
+
+// Two ecoregions side by side - West from longitude -124 to -122, East from -122 to -120 with a hole, between
+// latitudes 44 and 46 - and a third, Far, at a distance, leaving a gap between it and East
+hortis.tests.ecoregionTiling = () => hortis.ecoregions.parseTiling([
+    {label: "West", wkt: "POLYGON ((-124 44, -122 44, -122 46, -124 46, -124 44))"},
+    {label: "East", wkt: "MULTIPOLYGON (((-122 44, -120 44, -120 46, -122 46, -122 44), (-121.5 44.5, -120.5 44.5, -120.5 45.5, -121.5 45.5, -121.5 44.5)))"},
+    {label: "Far", wkt: "MULTIPOLYGON (((-118 44, -117 44, -117 45, -118 45, -118 44)), ((-116 44, -115 44, -115 45, -116 45, -116 44)))"}
+]);
+
+QUnit.test("The ecoregions touched by a polygon drawn on the map are found in a tiling of the data's extent", function (assert) {
+    const tiling = hortis.tests.ecoregionTiling();
+    assert.deepEqual(tiling.map(tile => tile.polygons.length), [1, 1, 2], "Polygons and multipolygons are parsed");
+    assert.deepEqual(tiling[1].polygons[0].rings.length, 2, "with their holes");
+    assert.deepEqual(tiling[0].polygons[0].bbox, [-124, 44, -122, 46], "Each polygon is boxed");
+    const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, box(-123.5, 44.5, -123, 45)), ["West"], "A polygon within one ecoregion touches it alone");
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, box(-122.5, 44.5, -121.8, 45)), ["West", "East"], "A polygon across a boundary touches both");
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, box(-121.2, 44.8, -120.8, 45.2)), [], "A polygon within a hole touches none");
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, box(-119.5, 44.2, -119, 44.8)), [], "Nor does one within a gap");
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, box(-125, 43, -114, 47)), ["West", "East", "Far"],
+        "A polygon enclosing ecoregions touches them all");
+    const cellExpr = {snapToGrid: ["decimalLongitude", "decimalLatitude"], metres: 1000, baseLatitude: 45};
+    const {latRes, longRes} = hortis.qdl.gridResolution(cellExpr);
+    const cell = hortis.qdl.cellNumber(Math.floor(45 / latRes), Math.floor(-121.9 / longRes));
+    assert.deepEqual(hortis.ecoregions.touchedBy(tiling, hortis.ecoregions.cellRing(cellExpr, cell)), ["East"], "A cell of the grid touches the ecoregion holding it");
+});
+
+QUnit.test("The ecoregions of a site are found from the predicates of the filters selecting it", function (assert) {
+    const tiling = hortis.tests.ecoregionTiling();
+    const indirectionRows = [
+        {regionField: "state", id: "OR", label: "Oregon", state: "OR", ecoregions: ""},
+        {regionField: "state", id: "WA", label: "Washington", state: "WA", ecoregions: ""},
+        {regionField: "county", id: 1, label: "Benton", state: "OR", ecoregions: "West"},
+        {regionField: "county", id: 2, label: "Linn", state: "OR", ecoregions: "West|East"},
+        {regionField: "county", id: 3, label: "Benton", state: "WA", ecoregions: "East"},
+        {regionField: "ecoregion", id: 4, label: "West", state: "OR", ecoregions: "West"},
+        {regionField: "ecoregion", id: 5, label: "East", state: "OR", ecoregions: "East"},
+        {regionField: "ecoregion", id: 6, label: "East", state: "WA", ecoregions: "East"}
+    ];
+    const regionEcoregions = hortis.ecoregions.regionEcoregions(indirectionRows);
+    const of = filterState => {
+        const result = hortis.ecoregions.ofPredicates(hortis.groupedRegionFilter.predicates(indirectionRows, filterState), regionEcoregions, tiling);
+        return result && [...result].sort();
+    };
+    assert.equal(of({}), null, "Nothing selected constrains nothing");
+    assert.deepEqual(of({"Oregon:county:Benton": true}), ["West"], "A region constrains the site to the ecoregions it touches");
+    assert.deepEqual(of({"Oregon:county:Benton": true, "Washington:county:Benton": true}), ["East", "West"],
+        "Regions of several states constrain it to the ecoregions of all of them");
+    assert.equal(of({"Oregon": true}), null, "A whole state constrains nothing");
+    assert.equal(of({"Oregon:county:Benton": true, "Washington": true}), null, "Nor does a whole state alongside regions of another");
+    const polygon = {field: ["decimalLongitude", "decimalLatitude"], op: "inPolygons", value: {type: "FeatureCollection", features: [{
+        type: "Feature", geometry: {type: "Polygon", coordinates: [[[-122.5, 44.5], [-121.8, 44.5], [-121.8, 45], [-122.5, 45], [-122.5, 44.5]]]}
+    }]}};
+    assert.deepEqual([...hortis.ecoregions.ofPredicates([polygon], regionEcoregions, tiling)].sort(), ["East", "West"],
+        "A polygon drawn constrains it to the ecoregions it touches");
+    assert.deepEqual([...hortis.ecoregions.ofPredicates([...hortis.groupedRegionFilter.predicates(indirectionRows, {"Oregon": true}), polygon],
+        regionEcoregions, tiling)].sort(), ["East", "West"], "A polygon drawn within a whole state constrains it to the polygon's ecoregions");
+
+    const preds = hortis.ecoregions.predicates(new Set(["East"]), indirectionRows, ["ecoregion"]);
+    assert.deepEqual(preds, [{field: "ecoregion", op: "in", value: [5, 6]}], "The records of an ecoregion are those of its regions in every state");
+    assert.deepEqual(hortis.ecoregions.predicates(new Set(["East"]), indirectionRows, ["ecoregion", "county"]), preds,
+        "Fields holding no region of the ecoregions are left out");
+    assert.deepEqual(hortis.ecoregions.predicates(new Set(["East", "Linn"]), indirectionRows, ["ecoregion", "county"]),
+        [{any: [{all: [{field: "ecoregion", op: "in", value: [5, 6]}]}, {all: [{field: "county", op: "in", value: [2]}]}]}],
+        "The records of ecoregions held by several fields are those of any of them");
+    assert.deepEqual(hortis.ecoregions.predicates(null, indirectionRows, ["ecoregion"]), [], "No ecoregions select every record");
+    assert.deepEqual(hortis.ecoregions.predicates(new Set(["Nowhere"]), indirectionRows, ["ecoregion"]),
+        [{field: "ecoregion", op: "in", value: []}], "Ecoregions of which no record is held select none");
 });

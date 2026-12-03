@@ -2,64 +2,60 @@
 
 "use strict";
 
-const fluid = require("infusion");
-const minimist = require("minimist");
-const JSON5 = require("json5");
+// Assign the names in the rows of a CSV file to the iNaturalist taxonomy, writing beside it, by default
+//   <trunk>-assigned.csv       the rows, with iNaturalist's id and name for each, its name status and higher ranks
+//   <trunk>-assigned-taxa.csv  every taxon assigned, with its ancestors of the ranks in common.storeRanks, each with
+//                              its parent, name, common name, rank and image, as the visualisations read
+//   <trunk>-mismatches.csv     the names which could not be assigned
+//   <trunk>-review.csv         the names assigned via the Catalogue of Life's synonymy, or on which the dumps and the
+//                              API disagree, for review
+//   <trunk>-driver.json5       a driver file which will reproduce the run
+// where <trunk> is the input file's name without any last hyphenated suffix, e.g. "-orig".
+//
+// The names are resolved, and the taxa table assembled, by src/iNaturalist/nameAssigner.js - first from local
+// taxonomy dumps, iNaturalist's open data taxa table and a Catalogue of Life release, then for any name not found
+// exactly there, from iNaturalist's API, whose responses are cached in the SQLite cache shared with
+// src/iNaturalist/taxonAPI.js. See that module, and notes/taxonomy-dumps-and-name-service.md.
+//
+//   node src/assignBNames.js <input.csv> --DwCA --dumps /mnt/e/data/taxonomy-dumps [--swaps <swaps.csv>] [--offline]
+// --dumps names a directory holding the newest dumps in subdirectories inat-opendata-taxa-<date>/taxa.csv and
+// col-xr-<date>/NameUsage.tsv; alternatively name the two files with --inatTaxa and --col. If the directory holds a
+// database taxonomy-dumps.sqlite3 loaded from those dumps by src/iNaturalist/loadDumps.js, names are looked up there
+// instead of reading the dumps into memory - or name a database with --dumpsDb; --noDumpsDb reads the dumps
+// regardless. --offline makes no request, assigning from the dumps and the cache alone. A driver file written by an earlier run may be supplied with
+// --driver, whose values the command line overrides.
+
 const fs = require("fs");
 const path = require("path");
+const minimist = require("minimist");
+const JSON5 = require("json5");
+const csvParser = require("csv-parser");
+const csvWriter = require("csv-writer");
 
-fluid.require("%imerss-bioinfo");
+const common = require("./iNaturalist/taxonAPICommon.js");
+const dumpResolver = require("./iNaturalist/dumpResolver.js");
+const nameAssigner = require("./iNaturalist/nameAssigner.js");
 
-require("./dataProcessing/readCSV.js");
-require("./dataProcessing/readCSVwithMap.js");
-require("./dataProcessing/writeCSV.js");
+const assign = {};
 
-require("./iNaturalist/taxonAPI.js");
-
-const hortis = fluid.registerNamespace("hortis");
-
-fluid.setLogging(true);
-
-hortis.handleFailure = function () {
-//    process.exit(1);
-};
-
-// Override this one from module fluid.js so that we continue in the face of socket hangup
-fluid.handleUncaughtException = function () {
-    console.log("Received uncaught exception");
-};
-
-fluid.onUncaughtException.addListener(fluid.handleUncaughtException, "fail",
-    fluid.handlerPriorities.uncaughtException.fail);
-
-/** Catch socket hangup issues
- */
-process.on("unhandledRejection", (reason, promise) => {
-    console.log("Unhandled Rejection at:", promise, "reason:", reason);
-});
-
-// fluid.failureEvent.addListener(hortis.handleFailure, "hortis", "before:fail");
-
-
-process.on("uncaughtException", function onUncaughtException(err) {
-    fluid.log("Uncaught exception", err);
-});
+assign.moduleRoot = path.resolve(__dirname, "..");
 
 /**
- * Extracts the "trunk" portion of an input file path by removing the file extension
- * and, if present, the last hyphen-separated suffix after the last slash.
- *
- * The function determines the position to truncate the string by:
- * - Finding the last position of a period (.) for the file extension.
- * - Finding the last position of a hyphen (-).
- * - Finding the last position of a slash (/).
- * If the last hyphen is not present or occurs before the last slash, truncation occurs at the last period.
- * Otherwise, truncation occurs at the last hyphen.
- *
+ * Resolve a path which may begin with the module prefix "%imerss-bioinfo"
+ * @param {String} filePath - The path
+ * @return {String} The path with any module prefix replaced by the root of this module
+ */
+assign.resolveModulePath = function (filePath) {
+    return filePath.replace(/^%imerss-bioinfo/, assign.moduleRoot);
+};
+
+/**
+ * Extracts the "trunk" portion of an input file path by removing the file extension and, if present, the last
+ * hyphen-separated suffix after the last slash.
  * @param {String} inputFile - The input file path to process.
  * @return {String} The trunk portion of the input file path.
  */
-hortis.inputFileToTrunk = function (inputFile) {
+assign.inputFileToTrunk = function (inputFile) {
     const lastdotpos = inputFile.lastIndexOf(".");
     const lasthypos = inputFile.lastIndexOf("-");
     const lastslashpos = inputFile.lastIndexOf("/");
@@ -68,14 +64,15 @@ hortis.inputFileToTrunk = function (inputFile) {
 };
 
 // Only current use of "rawName" is to be spat out for "unmapped taxa"
-const strategies = {
+assign.strategies = {
     bees: {
         plant: {
             iNatName: "plantINatName",
             rawName: "plantScientificName",
             iNatId: "plantINatId",
             nameStatus: "plantNameStatus",
-            assignedINatName: "plantAssignedINatName"
+            assignedINatName: "plantAssignedINatName",
+            phylum: "Tracheophyta"
         },
         pollinator: {
             iNatName: "pollinatorINatName",
@@ -83,6 +80,7 @@ const strategies = {
             iNatId: "pollinatorINatId",
             nameStatus: "pollinatorNameStatus",
             assignedINatName: "pollinatorAssignedINatName",
+            phylum: "Arthropoda",
             sanitize: true
         }
     },
@@ -146,22 +144,26 @@ const strategies = {
 };
 
 // Strategy fields which may be overridden from the command line or a driver file
-const overridableFields = ["phylum", "phylumField", "rank", "rankField", "rawName", "iNatName"];
+assign.overridableFields = ["phylum", "phylumField", "rank", "rankField", "rawName", "iNatName"];
 
 // Paths held in a driver file, which are stored relative to the driver file's own directory
-const driverPaths = ["input", "swaps", "output", "taxa", "mismatches"];
+assign.driverPaths = ["input", "swaps", "output", "taxa", "mismatches", "review"];
+
+// Paths held in a driver file which are stored absolute, since the dumps they name are kept outside any project - a
+// relative path is still read relative to the driver file's directory
+assign.absoluteDriverPaths = ["inatTaxa", "col", "dumpsDb"];
 
 /**
  * Load a driver file, resolving any paths it holds against the driver file's directory.
  * @param {String} driverFile - Path to a JSON5 driver file
  * @return {Object} The driver record with its paths made absolute
  */
-hortis.readDriver = function (driverFile) {
+assign.readDriver = function (driverFile) {
     const driver = JSON5.parse(fs.readFileSync(driverFile, "utf8"));
     const driverDir = path.dirname(path.resolve(driverFile));
-    driverPaths.forEach(function (key) {
+    [...assign.driverPaths, ...assign.absoluteDriverPaths].forEach(function (key) {
         if (driver[key] !== undefined) {
-            driver[key] = path.resolve(driverDir, fluid.module.resolvePath(driver[key]));
+            driver[key] = path.resolve(driverDir, assign.resolveModulePath(driver[key]));
         }
     });
     return driver;
@@ -172,76 +174,64 @@ hortis.readDriver = function (driverFile) {
  * @param {String} driverFile - Path at which to write the JSON5 driver file
  * @param {Object} driver - The fully resolved driver record for this run
  */
-hortis.writeDriver = function (driverFile, driver) {
+assign.writeDriver = function (driverFile, driver) {
     const driverDir = path.dirname(path.resolve(driverFile));
-    const togo = fluid.copy(driver);
-    driverPaths.forEach(function (key) {
+    const togo = {...driver};
+    assign.driverPaths.forEach(function (key) {
         if (togo[key] !== undefined) {
-            togo[key] = path.relative(driverDir, path.resolve(fluid.module.resolvePath(togo[key]))).replace(/\\/g, "/");
+            togo[key] = path.relative(driverDir, path.resolve(assign.resolveModulePath(togo[key]))).replace(/\\/g, "/");
+        }
+    });
+    assign.absoluteDriverPaths.forEach(function (key) {
+        if (togo[key] !== undefined) {
+            togo[key] = path.resolve(togo[key]).replace(/\\/g, "/");
         }
     });
     fs.writeFileSync(driverFile, JSON5.stringify(togo, null, 4) + "\n");
     console.log("Written driver file " + driverFile);
 };
 
-const parsedArgs = minimist(process.argv.slice(2), {boolean: [...Object.keys(strategies), "noRank"], string: overridableFields});
-
-const fileDriver = parsedArgs.driver ? hortis.readDriver(parsedArgs.driver) : {};
-
-const argStrategy = parsedArgs.strategy || Object.keys(strategies).find(strategy => parsedArgs[strategy]);
-
-const argOverrides = {};
-overridableFields.forEach(function (key) {
-    if (parsedArgs[key] !== undefined) {
-        argOverrides[key] = parsedArgs[key];
-    }
-});
-
-// Values supplied on the command line take priority over those in any driver file
-const driver = {
-    strategy: argStrategy || fileDriver.strategy,
-    input: parsedArgs._[0] || fileDriver.input || fluid.module.resolvePath("%imerss-bioinfo/data/b-team/plant-pollinators-Carril-normalised.csv"),
-    swaps: parsedArgs.swaps || fileDriver.swaps || fluid.module.resolvePath("%imerss-bioinfo/data/b-team/taxon-swaps-2025.csv"),
-    noRank: parsedArgs.noRank || fileDriver.noRank || false,
-    // Default to DwC column names for phylum and rank - other layouts supply these via e.g. --phylumField, --rank
-    overrides: {phylumField: "phylum", rankField: "taxonRank", ...fileDriver.overrides, ...argOverrides}
+/**
+ * Read the rows of a CSV file
+ * @param {String} file - Path of the file
+ * @param {Object} [csvOptions] - Options for csv-parser, e.g. `{separator: "\t"}`
+ * @return {Promise<Object[]>} A promise for the rows, each keyed by the file's headers
+ */
+assign.readCSV = function (file, csvOptions) {
+    return new Promise(function (resolve, reject) {
+        const rows = [];
+        fs.createReadStream(file)
+            .on("error", reject)
+            .pipe(csvParser(csvOptions ?? {}))
+            .on("data", row => rows.push(row))
+            .on("error", error => reject(new Error("Error reading " + file + ": " + error)))
+            .on("end", () => resolve(rows));
+    });
 };
 
-if (!driver.strategy || !strategies[driver.strategy]) {
-    fluid.fail("Please supply strategy argument via --strategy=<name> or one of ", Object.keys(strategies).map(key => "--" + key).join(", "));
-}
+/**
+ * Collect the keys of a set of rows, in the order in which each is first seen
+ * @param {Object[]} rows - The rows
+ * @return {String[]} Every key held by any row
+ */
+assign.unionKeys = function (rows) {
+    const keys = new Set();
+    rows.forEach(row => Object.keys(row).forEach(key => keys.add(key)));
+    return [...keys];
+};
 
-const inputTrunk = hortis.inputFileToTrunk(driver.input);
-
-driver.output = parsedArgs.o || fileDriver.output || inputTrunk + "-assigned.csv";
-driver.taxa = parsedArgs.taxa || fileDriver.taxa || inputTrunk + "-assigned-taxa.csv";
-driver.mismatches = parsedArgs.mismatches || fileDriver.mismatches || inputTrunk + "-mismatches.csv";
-
-const driverOutFile = parsedArgs.driverOut || inputTrunk + "-driver.json5";
-
-const strategy = driver.strategy;
-const noRank = driver.noRank;
-
-const swapsReader = hortis.csvReaderWithMap({
-    inputFile: driver.swaps,
-    mapColumns: {
-        "preferred": "Preferred name",
-        "supplied": "Supplied name",
-        "comments": "Comments"
-    }
-});
-
-const source = hortis.iNatTaxonSource({
-//     disableNameCache: true
-});
-
-console.log("Applying strategy ", strategy);
-const strategyBigRec = strategy === "bees" ? strategies.bees : {...strategies[strategy], ...driver.overrides};
-
-const reader = hortis.csvReaderWithoutMap({
-    inputFile: driver.input,
-    csvOptions: strategyBigRec.csvOptions
-});
+/**
+ * Write rows to a CSV file, as hortis.writeCSV does
+ * @param {String} file - Path of the file
+ * @param {String[]} headers - The columns to be written
+ * @param {Object[]} rows - The rows
+ * @return {Promise} A promise which resolves once the file has been written
+ */
+assign.writeCSV = async function (file, headers, rows) {
+    const writer = csvWriter.createArrayCsvWriter({header: headers, path: file});
+    await writer.writeRecords(rows.map(row => headers.map(header => row[header])));
+    console.log("Written " + rows.length + " lines to CSV file " + file);
+};
 
 /**
  * Determine a value such as phylum or rank for a row, taking it from the configured field if present,
@@ -251,163 +241,166 @@ const reader = hortis.csvReaderWithoutMap({
  * @param {String} [defaultValue] - Value to use if the field is absent or empty
  * @return {String} The resolved value, or undefined
  */
-hortis.rowValue = function (row, field, defaultValue) {
+assign.rowValue = function (row, field, defaultValue) {
     return (field && row[field]) || defaultValue;
 };
 
-// Added in Epifamily so we can include Bees [Epifamily Anthophila]
-const storeRanks = ["stateofmatter", "kingdom", "phylum", "subphylum", "class", "order", "epifamily", "family", "genus"];
-
-hortis.iNat.newRecordTransform = {
-    iNaturalistTaxonName: "name",
-    commonName: "preferred_common_name", // This one seems to have moved in the new API
-    rank: "rank",
-    iNaturalistTaxonImage: "default_photo.medium_url"
-};
-
-hortis.addName = function (allTaxa, id, name, nameStatus) {
-    const existing = allTaxa[id];
-    existing.names = existing.names || {};
-    existing.names[name] = nameStatus;
-
-    // Bodge to ensure that we don't omit higher taxa which do appear in catalogue - in practice we need
-    // a swaps system
-    // In practice there is too much junk in the OBA data
-    // if (nameStatus === "accepted") {
-    //    existing.taxonName = existing.iNaturalistTaxonName;
-    //}
-};
-
-hortis.storeTaxon = async function (allTaxa, taxonDoc, inSummary) {
-    const id = taxonDoc.doc.id;
-    if (!allTaxa[id]) {
-        const filtered = {id};
-        const ancestry = await hortis.iNat.getAncestry(id, source);
-        let parentId;
-        ancestry.forEach((ancestour, i) => {
-            if (storeRanks.includes(ancestour.doc.rank)) {
-                if (inSummary) {
-                    hortis.storeTaxon(allTaxa, ancestour, false);
-                }
-                if (i > 0 && !parentId) {
-                    parentId = ancestour.doc.id;
-                }
-            }
-        });
-        filtered.depth = ancestry.length;
-        // eslint-disable-next-line eqeqeq
-        if (!parentId && id != 48460) {
-            // TODO: Why does this exception not bomb out the stack without the failure handler?
-            fluid.fail("Cannot find parent taxon for taxon ", taxonDoc.doc);
+/**
+ * Assign a value to a field of a row, logging if it replaces a different value already there
+ * @param {Object} row - The row
+ * @param {String} field - The field
+ * @param {any} value - The value, which is not assigned if `undefined`
+ */
+assign.assignField = function (row, field, value) {
+    if (value !== undefined) {
+        if (row[field] && String(row[field]) !== String(value)) {
+            console.log(`Inconsistency in reintegrated data - assigning ${value} to field ${field} over existing value ${row[field]}`);
         }
-        filtered.parentId = parentId;
-        // Call out for the standard fields that the viz depends on
-        hortis.iNat.addTaxonInfo(hortis.iNat.newRecordTransform, filtered, taxonDoc.doc);
-        // TODO: Should actually be the curated summary name
-        // Need to accept summary file as input, right now we axe this and apply it later in the merge
-        // filtered.taxonName = inSummary ? filtered.iNaturalistTaxonName : "";
-        allTaxa[id] = filtered;
+        row[field] = value;
     }
 };
 
-// Note: This is the beginning of "new marmalisation" - hortis.iNat.addTaxonInfo used to be called in the marmaliser
-hortis.applyName = async function (row, index, phylum, inRank, invertedSwaps, allTaxa, unmappedTaxa, strategyRec) {
-    const s = strategyRec;
-    const rawName = row[s.iNatName] || row[s.rawName];
-    if (rawName === undefined) {
-        fluid.fail(`Couldn't get taxon name for row ${index} from field names ${s.iNatName} or ${s.rawName}`);
-    }
-    const rank = noRank ? undefined : inRank;
-    const iNatName = invertedSwaps[rawName]?.preferred || rawName;
-    const saneName = s.sanitize ? hortis.sanitizeSpeciesName(iNatName) : iNatName;
-    const looked = await source.get({name: saneName, phylum, rank});
-
-    const scientificName = row[s.rawName];
-
-    const assign = function (row, field, value) {
-        // eslint-disable-next-line eqeqeq
-        if (value !== undefined) {
-            if (row[field] && row[field] !== value) {
-                console.log(`Inconsistency in reintegrated data - assigning ${value} to field ${field} over existing value ${row[field]}`);
-                console.log("Row: ", row);
-            }
-            row[field] = value;
-        }
-    };
-
-    if (looked && looked.doc && looked.doc.phylumMatch) {
-        const id = looked.doc.id;
-        assign(row, s.iNatId, id);
-        assign(row, s.assignedINatName, looked.doc.name);
-        if (s.commonName) {
-            assign(row, s.commonName, looked.doc.commonName);
-        }
-        if (strategyRec.assignRanks) {
-            await hortis.iNat.getRanks(looked.doc.id, row, source.byId, strategyRec.assignRanks, scientificName);
-        }
-        const existing = allTaxa[id];
-        if (!existing) {
-            const taxonDoc = await source.get({id: id});
-            await hortis.storeTaxon(allTaxa, taxonDoc, true);
-        }
-        row[s.nameStatus] = looked.doc.nameStatus;
-        // Can't recall what this field did
-        // hortis.addName(allTaxa, id, iNatName, looked.doc.nameStatus);
-    } else {
-        assign(row, s.iNatId, 0);
-        assign(row, s.assignedINatName, "");
-        row[s.nameStatus] = "unknown";
-        unmappedTaxa[iNatName] = {scientificName};
-    }
-};
-
-hortis.invertSwaps = function (swapRows) {
-    const swaps = {};
-    swapRows.forEach(function (row) {
-        swaps[row.supplied] = row;
+/**
+ * Parse the command line and any driver file into the driver record for a run
+ * @param {String[]} argv - The command line arguments, after the script's name
+ * @return {Object} The driver, holding `strategy`, `input`, `swaps`, `noRank`, `overrides`, `inatTaxa`, `col`,
+ * `offline` and the paths of the outputs, `output`, `taxa`, `mismatches`, `review` and `driverOut`
+ */
+assign.parseDriver = function (argv) {
+    const parsedArgs = minimist(argv, {
+        boolean: [...Object.keys(assign.strategies), "noRank", "offline", "noDumpsDb"],
+        string: [...assign.overridableFields, "inatTaxa", "col", "dumps", "dumpsDb"]
     });
-    return swaps;
-};
-
-hortis.depthComparator = function (rowa, rowb) {
-    return rowa.depth - rowb.depth;
-};
-
-hortis.flattenTaxa = function (taxa) {
-    const taxaRows = Object.values(taxa);
-    // taxaRows.forEach(row => row.names = JSON.stringify(row.names));
-    taxaRows.sort(hortis.depthComparator);
-    taxaRows.forEach(row => delete row.depth);
-    return taxaRows;
-};
-
-Promise.all([reader.completionPromise, swapsReader.completionPromise, source.events.onCreate]).then(async function () {
-    const mapped = [];
-    // Receives map of taxon id to row for all taxa which are seen
-    const taxa = {};
-    const unmappedTaxa = {};
-    const invertedSwaps = hortis.invertSwaps(swapsReader.rows);
-    for (let i = 0; i < reader.rows.length; ++i) {
-        if ( (i % 100) === 0) {
-            console.log("Processing row ", i);
+    const fileDriver = parsedArgs.driver ? assign.readDriver(parsedArgs.driver) : {};
+    const argStrategy = parsedArgs.strategy || Object.keys(assign.strategies).find(strategy => parsedArgs[strategy]);
+    const argOverrides = {};
+    assign.overridableFields.forEach(function (key) {
+        if (parsedArgs[key] !== undefined) {
+            argOverrides[key] = parsedArgs[key];
         }
-        const row = reader.rows[i];
-        if (strategy === "bees") {
-            await hortis.applyName(row, i, "Tracheophyta", null, invertedSwaps, taxa, unmappedTaxa, strategyBigRec.plant);
-            await hortis.applyName(row, i, "Arthropoda", null, invertedSwaps, taxa, unmappedTaxa, strategyBigRec.pollinator);
-        } else {
-            const s = strategyBigRec;
-            await hortis.applyName(row, i, hortis.rowValue(row, s.phylumField, s.phylum), hortis.rowValue(row, s.rankField, s.rank),
-                invertedSwaps, taxa, unmappedTaxa, s);
-        }
-
-        mapped.push(row);
+    });
+    const dumps = parsedArgs.dumps ? dumpResolver.findDumps(parsedArgs.dumps) : {};
+    // Values supplied on the command line take priority over those in any driver file
+    const driver = {
+        strategy: argStrategy || fileDriver.strategy,
+        input: parsedArgs._[0] || fileDriver.input || assign.resolveModulePath("%imerss-bioinfo/data/b-team/plant-pollinators-Carril-normalised.csv"),
+        swaps: parsedArgs.swaps || fileDriver.swaps || assign.resolveModulePath("%imerss-bioinfo/data/b-team/taxon-swaps-2025.csv"),
+        noRank: parsedArgs.noRank || fileDriver.noRank || false,
+        // Default to DwC column names for phylum and rank - other layouts supply these via e.g. --phylumField, --rank
+        overrides: {phylumField: "phylum", rankField: "taxonRank", ...fileDriver.overrides, ...argOverrides},
+        inatTaxa: parsedArgs.inatTaxa || dumps.inatTaxa || fileDriver.inatTaxa,
+        col: parsedArgs.col || dumps.col || fileDriver.col,
+        dumpsDb: parsedArgs.noDumpsDb ? undefined : parsedArgs.dumpsDb || dumps.db || fileDriver.dumpsDb
+    };
+    if (!driver.strategy || !assign.strategies[driver.strategy]) {
+        throw new Error("Please supply strategy argument via --strategy=<name> or one of " +
+            Object.keys(assign.strategies).map(key => "--" + key).join(", "));
     }
-    const resolveOut = fluid.module.resolvePath(driver.output);
-    await hortis.writeCSV(resolveOut, Object.keys(mapped[0]), mapped, fluid.promise());
+    if (!driver.dumpsDb && (!driver.inatTaxa || !driver.col)) {
+        throw new Error("Please supply the taxonomy dumps via --dumps <directory>, or --inatTaxa <taxa.csv> and --col <NameUsage.tsv>");
+    }
+    const inputTrunk = assign.inputFileToTrunk(driver.input);
+    driver.output = parsedArgs.o || fileDriver.output || inputTrunk + "-assigned.csv";
+    driver.taxa = parsedArgs.taxa || fileDriver.taxa || inputTrunk + "-assigned-taxa.csv";
+    driver.mismatches = parsedArgs.mismatches || fileDriver.mismatches || inputTrunk + "-mismatches.csv";
+    driver.review = parsedArgs.review || fileDriver.review || inputTrunk + "-review.csv";
+    // Not recorded in the driver file, since it depends on how the run was made
+    return {
+        driver,
+        offline: !!parsedArgs.offline,
+        driverOut: parsedArgs.driverOut || inputTrunk + "-driver.json5"
+    };
+};
 
-    const taxaRows = hortis.flattenTaxa(taxa);
-    await hortis.writeCSV(driver.taxa, Object.keys(taxaRows[0]), taxaRows, fluid.promise());
+/**
+ * Collect the name lookups to be made for the rows of the input - one for each row, or two for the "bees" strategy
+ * @param {Object[]} rows - The input rows
+ * @param {Object} driver - The driver for the run
+ * @param {Object} invertedSwaps - Map of a supplied name to its row of the swaps file
+ * @return {Object[]} The lookups, each holding `row`, `strategyRec`, `scientificName`, `iNatName`, the name after any
+ * swap, and `query`, holding the `name` looked up and its `phylum` and `rank`, and `sanitize`
+ */
+assign.collectLookups = function (rows, driver, invertedSwaps) {
+    const strategyRecs = driver.strategy === "bees" ? [assign.strategies.bees.plant, assign.strategies.bees.pollinator] :
+        [{...assign.strategies[driver.strategy], ...driver.overrides}];
+    const lookups = [];
+    rows.forEach(function (row, index) {
+        strategyRecs.forEach(function (s) {
+            const rawName = row[s.iNatName] || row[s.rawName];
+            if (rawName === undefined) {
+                throw new Error(`Couldn't get taxon name for row ${index} from field names ${s.iNatName} or ${s.rawName}`);
+            }
+            const iNatName = invertedSwaps[rawName]?.preferred || rawName;
+            const phylum = common.adaptPhylum(driver.strategy === "bees" ? s.phylum : assign.rowValue(row, s.phylumField, s.phylum));
+            const rank = driver.noRank || driver.strategy === "bees" ? undefined : assign.rowValue(row, s.rankField, s.rank);
+            lookups.push({
+                row,
+                strategyRec: s,
+                scientificName: row[s.rawName],
+                iNatName,
+                query: {name: s.sanitize ? common.sanitizeSpeciesName(iNatName) : iNatName, phylum, rank},
+                sanitize: !!s.sanitize
+            });
+        });
+    });
+    return lookups;
+};
+
+/**
+ * Run the assignment
+ * @param {Object} driver - The driver for the run, as parsed by `assign.parseDriver`
+ * @param {Boolean} offline - `true` if no request is to be made
+ * @param {String} driverOut - The path at which to write the driver file of the run
+ * @return {Promise} A promise which resolves once all outputs have been written
+ */
+assign.run = async function (driver, offline, driverOut) {
+    const start = Date.now();
+    console.log("Applying strategy ", driver.strategy);
+    const strategyCsvOptions = driver.strategy === "bees" ? undefined : assign.strategies[driver.strategy].csvOptions;
+    const [rows, swapRows] = await Promise.all([assign.readCSV(driver.input, strategyCsvOptions), assign.readCSV(driver.swaps)]);
+    console.log("Read " + rows.length + " rows from " + driver.input);
+    const invertedSwaps = {};
+    swapRows.forEach(function (swapRow) {
+        invertedSwaps[swapRow["Supplied name"]] = {preferred: swapRow["Preferred name"], supplied: swapRow["Supplied name"], comments: swapRow.Comments};
+    });
+    const lookups = assign.collectLookups(rows, driver, invertedSwaps);
+
+    const assigner = await nameAssigner.make({dumpsDb: driver.dumpsDb, inatTaxa: driver.inatTaxa, col: driver.col, offline});
+    const resolutions = await assigner.resolve(lookups.map(lookup => lookup.query));
+
+    const unmappedTaxa = {};
+    const methods = {};
+    const review = [];
+    const reviewed = new Set();
+    const assignedIds = [];
+    lookups.forEach(function (lookup, i) {
+        const s = lookup.strategyRec;
+        const row = lookup.row;
+        const resolution = resolutions[i];
+        methods[resolution.method] = (methods[resolution.method] ?? 0) + 1;
+        if (resolution.review && !reviewed.has(resolution)) {
+            reviewed.add(resolution);
+            review.push({name: lookup.iNatName, ...resolution.review});
+        }
+        if (resolution.id) {
+            assign.assignField(row, s.iNatId, resolution.id);
+            assign.assignField(row, s.assignedINatName, resolution.name);
+            if (s.assignRanks) {
+                assigner.assignRanks(resolution.id, row, s.assignRanks, lookup.scientificName);
+            }
+            assignedIds.push(resolution.id);
+            row[s.nameStatus] = resolution.nameStatus;
+        } else {
+            assign.assignField(row, s.iNatId, 0);
+            assign.assignField(row, s.assignedINatName, "");
+            row[s.nameStatus] = "unknown";
+            unmappedTaxa[lookup.iNatName] = {scientificName: lookup.scientificName};
+        }
+    });
+    const taxaRows = await assigner.taxa(assignedIds);
+
+    await assign.writeCSV(driver.output, assign.unionKeys(rows), rows);
+    await assign.writeCSV(driver.taxa, ["id", "parentId", ...Object.keys(common.newRecordTransform)], taxaRows);
 
     const unmapped = Object.keys(unmappedTaxa);
     if (unmapped.length > 0) {
@@ -417,7 +410,31 @@ Promise.all([reader.completionPromise, swapsReader.completionPromise, source.eve
             console.log(key + ", original name " + scientificName);
             return {taxonName: key, originalName: scientificName};
         });
-        await hortis.writeCSV(driver.mismatches, Object.keys(unmappedRows[0]), unmappedRows, fluid.promise());
+        await assign.writeCSV(driver.mismatches, ["taxonName", "originalName"], unmappedRows);
     }
-    hortis.writeDriver(driverOutFile, driver);
-});
+    if (review.length > 0) {
+        await assign.writeCSV(driver.review, Object.keys(review[0]), review);
+    }
+    await assigner.close();
+    assign.writeDriver(driverOut, driver);
+    const clientStats = assigner.stats.client;
+    console.log("Assigned " + lookups.length + " names by method: " + JSON.stringify(methods));
+    console.log("iNaturalist API: " + clientStats.requests + " requests, " + clientStats.fetched + " documents fetched, " +
+        clientStats.cached + " read from the cache. " + review.length + " names to review. Took " +
+        Math.round((Date.now() - start) / 1000) + " s");
+};
+
+module.exports = assign;
+
+if (require.main === module) {
+    try {
+        const {driver, offline, driverOut} = assign.parseDriver(process.argv.slice(2));
+        assign.run(driver, offline, driverOut).catch(function (e) {
+            console.log("Error assigning names: ", e);
+            process.exitCode = 1;
+        });
+    } catch (e) {
+        console.log(e.message);
+        process.exitCode = 1;
+    }
+}
