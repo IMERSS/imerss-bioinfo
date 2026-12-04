@@ -278,7 +278,7 @@ deployed as a further sub-flake of the galfgo-nix repository.
    `flakes/software-substrates`.
 4. Point the downstream projects' scripts at the service.
 
-### Revision, 2026-12-03: dumps resolved in the client, the R package taxonomy.assign
+### Revision, 2026-12-03: dumps resolved in the client, the R package taxonomy.assignr
 
 The service's main users will call it from R, through a package taking a data frame and a driver much like
 `assignBNames.js`'s. That suggests a different split: each client resolves names against the dumps itself, and the
@@ -290,7 +290,7 @@ service only does what needs iNaturalist's API.
   - It sends the rest to the service as one job, and polls the job for an expected time of completion.
 - **Service:** iNaturalist's API behind one shared rate limit, the cache of its answers, and the job queue.
 
-The package is drafted at `taxonomy.assign` (a sibling checkout of this repository).
+The package is drafted at `taxonomy.assignr` (a sibling checkout of this repository).
 
 **Assessment: workable, and better.**
 
@@ -314,7 +314,7 @@ The package is drafted at `taxonomy.assign` (a sibling checkout of this reposito
     - **Result:** the database is identical, row for row, to the one `loadDumps.js` wrote: 1,681,330 iNaturalist taxa
       and 8,506,650 COL usages.
   - Repeated only when the user calls `update_dumps()`. Releases come monthly.
-- **Not package-relative:** the dumps go in `tools::R_user_dir("taxonomy.assign", "cache")`.
+- **Not package-relative:** the dumps go in `tools::R_user_dir("taxonomy.assignr", "cache")`.
   - An installed package's directory may be read-only, and is replaced on each reinstall.
   - CRAN policy forbids writing into it.
   - An option or environment variable moves the dumps elsewhere.

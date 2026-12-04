@@ -169,7 +169,10 @@ const main = async function () {
     await hortis.writeCSV(taxaFile, headers, taxa.rows, fluid.promise());
 };
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+// Run only when invoked as a script, so that src/oregonFloraNames.js may use the lookup
+if (require.main === module) {
+    main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+}

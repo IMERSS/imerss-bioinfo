@@ -8838,8 +8838,11 @@ fluid.def("hortis.seedMix", {
     },
     contextObs: "$compute:hortis.obsFilters.select({self}.pkg, {self}.contextPredicates)",
     rowById: "{vizLoader}.taxa.rowById",
-    network: "$compute:hortis.seedMix.computeNetwork({self}.pkg, {self}.contextObs, {self}.rowById)",
-    established: "$compute:hortis.seedMix.computeEstablished({self}.pkg, {self}.siteObs, {self}.rowById, {self}.siteDefined)",
+    // The plants identified only above species which are hidden, since species within them are recorded - see
+    // hortis.seedMix.hiddenHigherTaxa
+    hiddenPlants: "$compute:hortis.seedMix.hiddenHigherTaxa({self}.rowById)",
+    network: "$compute:hortis.seedMix.computeNetwork({self}.pkg, {self}.contextObs, {self}.rowById, {self}.hiddenPlants)",
+    established: "$compute:hortis.seedMix.computeEstablished({self}.pkg, {self}.siteObs, {self}.rowById, {self}.siteDefined, {self}.hiddenPlants)",
     // The plants introduced in the states of the site, or of the observations if no site is defined - listed apart
     introduced: "$compute:hortis.seedMix.computeIntroduced({self}.pkg, {self}.network, {self}.siteDefined, {self}.siteObs, {self}.contextObs)",
     // `true` if only native plants are listed and counted in the mix - the default - or `false` if introduced plants
@@ -8962,26 +8965,61 @@ hortis.seedMix.siteEcoregions = function (siteFilters, regionEcoregions, tiling)
     return ecoregions && ecoregions.size > 0 ? ecoregions : null;
 };
 
+// The ranks lying between genus and species, whose taxa are judged by their genus - see hortis.seedMix.hiddenHigherTaxa
+hortis.seedMix.subgenericRanks = new Set(["subgenus", "section", "subsection", "complex"]);
+
+/**
+ * Find the taxa identified only above species, e.g. a genus, which the evaluator does not list, since some species
+ * within them is recorded in the dataset - as told by the taxa table, which holds the taxa recorded and their
+ * ancestors. A higher taxon is listed only if no observation in the dataset is identified to a species within it. A
+ * taxon between genus and species, e.g. a section or subgenus, is judged by its genus, since the taxa table gives each
+ * species its genus as its parent, and so cannot tell which of the genus's subdivisions holds it. Taxa below species,
+ * and hybrids, are never hidden - the taxa table gives these too their genus as their parent.
+ * @param {Object<String, TaxonRow>} rowById - Map of taxon id to taxon row
+ * @return {Set<String>} The ids of the higher taxa hidden
+ */
+hortis.seedMix.hiddenHigherTaxa = function (rowById) {
+    const rows = Object.values(fluid.unwrapProxy(rowById));
+    const togo = new Set();
+    rows.forEach(row => {
+        const species = hortis.ancestorAtRank(row, "species");
+        let move = species?.parent;
+        while (move && !togo.has(move.id)) {
+            togo.add(move.id);
+            move = move.parent;
+        }
+    });
+    rows.forEach(row => {
+        const genus = hortis.seedMix.subgenericRanks.has(row.rank) ? hortis.ancestorAtRank(row.parent, "genus") : null;
+        if (genus && togo.has(genus.id)) {
+            togo.add(row.id);
+        }
+    });
+    return togo;
+};
+
 /**
  * Compute the network of plants and the bees observed on them, over the observations passing every filter other than
  * those selecting a place.
  * @param {VizPackage} pkg - The data package
  * @param {Selection} allObs - The observations over which the network is drawn
  * @param {Object<String, TaxonRow>} rowById - Map of taxon id to taxon row
+ * @param {Set<String>} hiddenPlants - The ids of higher taxa of plants not listed - see hortis.seedMix.hiddenHigherTaxa
  * @return {Object} Members `plants`, a Map of plant species id to its entry, with members `id`, `row`, `label`,
  * `bees`, a Set of the ids of the bee species observed on it, and `beeCounts`, a Map of each of those ids to the number of
  * observations of the bee on it, `beeFamily`, a Map of bee species id to its family, and `beeRows`, a Map of bee species
  * id to its taxon row
  */
-hortis.seedMix.computeNetwork = function (pkg, allObs, rowById) {
+hortis.seedMix.computeNetwork = function (pkg, allObs, rowById, hiddenPlants) {
     const bareRowById = fluid.unwrapProxy(rowById);
+    const hidden = fluid.unwrapProxy(hiddenPlants);
     const plants = new Map();
     const beeFamily = new Map();
     const beeRows = new Map();
     hortis.countObsByPair(pkg, allObs, "plantINatId", "pollinatorINatId").forEach(([plantId, pollId, count]) => {
         const plantRow = bareRowById[plantId];
         const beeRow = bareRowById[pollId];
-        if (plantRow && beeRow) {
+        if (plantRow && beeRow && !hidden.has(hortis.speciesRowOf(plantRow).id)) {
             const plant = hortis.speciesRowOf(plantRow);
             const bee = hortis.speciesRowOf(beeRow);
             let entry = plants.get(plant.id);
@@ -9030,15 +9068,17 @@ hortis.seedMix.supportedRows = function (active, network, established, removedHa
  * @param {Selection} siteObs - Observations passing the current filters
  * @param {Object<String, TaxonRow>} rowById - Map of taxon id to taxon row
  * @param {Boolean} siteDefined - `true` if any filter selecting a place is active
+ * @param {Set<String>} hiddenPlants - The ids of higher taxa of plants not listed - see hortis.seedMix.hiddenHigherTaxa
  * @return {Set<String>} The ids of the established plant species
  */
-hortis.seedMix.computeEstablished = function (pkg, siteObs, rowById, siteDefined) {
+hortis.seedMix.computeEstablished = function (pkg, siteObs, rowById, siteDefined, hiddenPlants) {
     const bareRowById = fluid.unwrapProxy(rowById);
+    const hidden = fluid.unwrapProxy(hiddenPlants);
     const togo = new Set();
     if (siteDefined) {
         hortis.countObsByPair(pkg, siteObs, "plantINatId", "pollinatorINatId").forEach(([plantId, pollId]) => {
             const plantRow = bareRowById[plantId];
-            if (plantRow && bareRowById[pollId]) {
+            if (plantRow && bareRowById[pollId] && !hidden.has(hortis.speciesRowOf(plantRow).id)) {
                 togo.add(hortis.speciesRowOf(plantRow).id);
             }
         });

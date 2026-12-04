@@ -195,6 +195,27 @@ QUnit.test("Seed mix evaluator", function (assert) {
     that.destroy();
 });
 
+QUnit.test("Seed mix evaluator hides plants identified only above species, unless no species within them is recorded", function (assert) {
+    const rows = [
+        {id: "100", rank: "family", iNaturalistTaxonName: "Rosaceae"},
+        {id: "102", parentId: "100", rank: "genus", iNaturalistTaxonName: "Rosa"},
+        {id: "103", parentId: "102", rank: "species", iNaturalistTaxonName: "Rosa nutkana"},
+        {id: "104", parentId: "103", rank: "variety", iNaturalistTaxonName: "Rosa nutkana hispida"},
+        {id: "105", parentId: "100", rank: "genus", iNaturalistTaxonName: "Fragaria"},
+        {id: "106", parentId: "102", rank: "section", iNaturalistTaxonName: "Rosa"},
+        {id: "107", parentId: "105", rank: "section", iNaturalistTaxonName: "Fragaria"},
+        {id: "108", parentId: "102", rank: "variety", iNaturalistTaxonName: "Rosa gymnocarpa pubescens"},
+        {id: "109", parentId: "102", rank: "hybrid", iNaturalistTaxonName: "Rosa × harisonii"}
+    ];
+    const rowById = Object.fromEntries(rows.map(row => [row.id, row]));
+    rows.forEach(row => {
+        row.parent = rowById[row.parentId];
+    });
+    assert.deepEqual([...hortis.seedMix.hiddenHigherTaxa(rowById)].sort(), ["100", "102", "106"],
+        "The genus and family above a recorded species are hidden, and a section of that genus, but neither a genus " +
+        "with no species recorded nor its section, nor a variety or hybrid given the genus as its parent");
+});
+
 QUnit.test("Seed mix evaluator answers to every filter, though only those of place define its site", function (assert) {
     const that = hortis.tests.viewsLoader({container: hortis.tests.root()});
     fluid.cell.stabilize();
@@ -352,7 +373,7 @@ QUnit.test("Plants available from Oregon's nurseries are marked whilst Oregon is
     assert.equal(marks.length, 1, "Once Oregon is selected, the one plant available is marked");
     assert.equal(marks[0].closest("label").querySelector("input").dataset.seed, "103", "The mark is beside Rosa nutkana");
     assert.equal(marks[0].getAttribute("href"), "https://oregonflora.org/taxa/search.php?search=Rosa%20nutkana", "It links to OregonFlora's search for the plant");
-    assert.equal(marks[0].getAttribute("title"), "Seeds available from Oregon Nursery Native Plants", "It bears its tooltip");
+    assert.equal(marks[0].getAttribute("title"), "Commercially available from Oregon native plant vendors", "It bears its tooltip");
 
     that.regionFacet.body.regionFilter.filterState = {"Washington": true};
     fluid.cell.stabilize();

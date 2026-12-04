@@ -2,7 +2,7 @@
 
 "use strict";
 
-// Write the JavaScript name pipeline's answers for a list of names as JSON, for the R package taxonomy.assign to check
+// Write the JavaScript name pipeline's answers for a list of names as JSON, for the R package taxonomy.assignr to check
 // its port against - its tests/testthat/test-conformance.R. For each name, as assignBNames.js would look it up: the
 // sanitized name, the dump resolution, the offline assignment and the ranks assigned; and the taxa table of the ids
 // assigned. Runs offline, with an empty cache of iNaturalist's responses in a scratch directory, so makes no requests.

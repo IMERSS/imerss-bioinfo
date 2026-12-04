@@ -48,7 +48,7 @@ fluid.def("hortis.oregonNursery.seedMix", {
         idField: "oregonFloraTaxonId",
         growNativeField: "oregonGrowNative"
     },
-    nurseryTitle: "Seeds available from Oregon Nursery Native Plants",
+    nurseryTitle: "Commercially available from Oregon native plant vendors",
     plantAnnotations: "$compute:hortis.oregonNursery.annotations({self}.network, {self}.nurseryField, {self}.nurseryLinks, {self}.nurseryTitle)"
 });
 

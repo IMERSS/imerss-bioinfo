@@ -3,7 +3,7 @@
 "use strict";
 
 // The taxon service of api.imerss.org: looks up names and taxa with iNaturalist's API for clients which resolve names
-// against taxonomy dumps of their own, e.g. the R package taxonomy.assign, rationing requests to iNaturalist between
+// against taxonomy dumps of their own, e.g. the R package taxonomy.assignr, rationing requests to iNaturalist between
 // them and caching its answers. It holds no dumps itself - see notes/taxonomy-dumps-and-name-service.md. Plain
 // JavaScript with no dependencies beyond Node (22.13 or later, for node:sqlite), listening on a local port behind Caddy.
 //
@@ -12,7 +12,7 @@
 //
 // Endpoints - all public, as all are free to use, but requests to iNaturalist are rationed between clients:
 //   POST /jobs           body {"names": [{"name", "phylum", "rank"?, "refresh"?}, ...], "ids": ["<taxon id>", ...]},
-//                        for a client which resolves names against its own dumps, e.g. the R package taxonomy.assign.
+//                        for a client which resolves names against its own dumps, e.g. the R package taxonomy.assignr.
 //                        Each name is looked up with iNaturalist's API alone, as given - already sanitized, with
 //                        iNaturalist's phylum - and asked of the API again, whatever the cache holds, where "refresh"
 //                        is true. Answered with 202 and {"job": <status>}. Once done, the job's answer holds "names",
