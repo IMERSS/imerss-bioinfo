@@ -4632,21 +4632,82 @@ hortis.obsBounds = function (rows) {
 
 fluid.def("hortis.obsQuantiser", {
     $layers: "fluid.component",
-    /** Grid resolution in metres */
+    /** Grid resolution in metres - the coarsest, if the grid adapts to the viewport */
     gridResolution: 100,
     baseLatitude: 49,
+    // Whether the grid refines as the map zooms in - whilst a cell would be more than half the viewport's extent, it is
+    // halved, down to minGridResolution
+    adaptiveGrid: true,
+    minGridResolution: 20,
+    // The map's viewport, with members `west`, `south`, `east` and `north`, or null if unknown
+    viewBounds: null,
+    // The resolution in metres of the grid as drawn
+    cellResolution: `$compute:hortis.obsQuantiser.cellResolution({self}.gridResolution, {self}.viewBounds, {self}.adaptiveGrid,
+        {self}.minGridResolution)`,
     // pkg: VizPackage - the data package
     // selection: Selection - the observations to be gridded
     // The field of the observations holding the taxon counted in each cell, e.g. by a cell's tooltip
     taxonField: "iNaturalistTaxonId",
     // The expression of the query description language computing each observation's cell - see qdl.js
-    cellExpr: "$compute:hortis.obsQuantiser.cellExpr({self}.gridResolution, {self}.baseLatitude)",
-    longResolution: "$compute:hortis.metresToLong({self}.gridResolution, {self}.baseLatitude)",
+    cellExpr: "$compute:hortis.obsQuantiser.cellExpr({self}.cellResolution, {self}.baseLatitude)",
+    longResolution: "$compute:hortis.metresToLong({self}.cellResolution, {self}.baseLatitude)",
     latResolution: "$compute:hortis.longToLat({self}.longResolution, {self}.baseLatitude)",
+    // The resolutions of the coarsest grid, by which the bounds fitted by the map are padded - these must not follow the
+    // grid as drawn, or fitting the map to the bounds would refine the grid, which would change the bounds in turn
+    baseLongResolution: "$compute:hortis.metresToLong({self}.gridResolution, {self}.baseLatitude)",
+    baseLatResolution: "$compute:hortis.longToLat({self}.baseLongResolution, {self}.baseLatitude)",
     maxBounds: "$compute:hortis.obsQuantiser.allBounds({self}.pkg)",
-    grid: `$compute:hortis.obsQuantiser.indexObs({self}.pkg, {self}.selection, {self}.cellExpr, {self}.latResolution, {self}.longResolution,
-        {self}.maxBounds, {self}.taxonField)`
+    // The bounds to which the map is fitted - computed from the selection alone, and not from the grid, so that the
+    // grid's refining as the map zooms doesn't recompute them, which would fit the map to them once more
+    fitBounds: `$compute:hortis.obsQuantiser.fitBounds({self}.pkg, {self}.selection, {self}.maxBounds, {self}.baseLatResolution,
+        {self}.baseLongResolution)`,
+    grid: "$compute:hortis.obsQuantiser.indexObs({self}.pkg, {self}.selection, {self}.cellExpr, {self}.taxonField)"
 });
+
+/**
+ * Compute the resolution of the grid as drawn - the coarsest resolution, halved whilst a cell would be more than half
+ * the smaller extent of the viewport, so that the grid refines as the map zooms in.
+ * @param {Number} gridResolution - The coarsest resolution in metres
+ * @param {Object|null} viewBounds - The viewport, with members `west`, `south`, `east` and `north`, or null if unknown
+ * @param {Boolean} adaptiveGrid - Whether the grid adapts to the viewport at all
+ * @param {Number} minGridResolution - The finest resolution in metres to which the grid is refined
+ * @return {Number} The resolution in metres
+ */
+hortis.obsQuantiser.cellResolution = function (gridResolution, viewBounds, adaptiveGrid, minGridResolution) {
+    let resolution = gridResolution;
+    if (adaptiveGrid && viewBounds) {
+        const midLat = (viewBounds.north + viewBounds.south) / 2;
+        const width = (viewBounds.east - viewBounds.west) * hortis.longitudeLength(midLat);
+        const height = (viewBounds.north - viewBounds.south) * hortis.latitudeLength(midLat);
+        const extent = Math.min(width, height);
+        while (resolution > extent / 2 && resolution / 2 >= minGridResolution) {
+            resolution /= 2;
+        }
+    }
+    return resolution;
+};
+
+/**
+ * Write the id of a cell of a grid of a given resolution, as held by the grid selector - the cell's id, followed by
+ * "@" and the resolution if that is not the grid's coarsest, so that a selection keeps to its cell as the grid adapts.
+ * @param {String} cellId - The cell's id within its grid
+ * @param {Number} cellResolution - The resolution in metres of the cell's grid
+ * @param {Number} gridResolution - The coarsest resolution in metres
+ * @return {String} The selection's id
+ */
+hortis.obsQuantiser.selectionId = (cellId, cellResolution, gridResolution) =>
+    cellResolution === gridResolution ? cellId : cellId + "@" + cellResolution;
+
+/**
+ * Read a selection's id, as written by hortis.obsQuantiser.selectionId.
+ * @param {String} selectionId - The selection's id
+ * @param {Number} gridResolution - The coarsest resolution in metres, taken if the id names none
+ * @return {Object} Members `cellId` and `resolution`
+ */
+hortis.obsQuantiser.parseSelectionId = function (selectionId, gridResolution) {
+    const [cellId, resolution] = String(selectionId).split("@");
+    return {cellId, resolution: resolution === undefined ? gridResolution : Number(resolution)};
+};
 
 /**
  * The expression of the query description language computing each observation's cell of a grid.
@@ -4704,40 +4765,53 @@ hortis.obsQuantiser.allBounds = function (pkg) {
 };
 
 /**
+ * Compute the bounds to which the map is fitted to show the selected observations, padded so that they don't sit at
+ * its very edge.
+ * @param {VizPackage} pkg - The data package
+ * @param {Selection} selection - The selected observations
+ * @param {Number[][]} maxBounds - The bounds of all observations, used if none is selected
+ * @param {Number} latRes - The resolution for latitude by which the bounds are padded
+ * @param {Number} longRes - The resolution for longitude by which the bounds are padded
+ * @return {Number[][]} The bounds, as [[minLat, minLong], [maxLat, maxLong]]
+ */
+hortis.obsQuantiser.fitBounds = function (pkg, selection, maxBounds, latRes, longRes) {
+    const extent = hortis.query(pkg, {from: "obs", measures: {bounds: {extent: ["decimalLongitude", "decimalLatitude"]}}}, selection).bounds;
+    let bounds = hortis.initBounds();
+    if (extent) {
+        hortis.updateBounds(bounds, extent[0][1], extent[0][0]);
+        hortis.updateBounds(bounds, extent[1][1], extent[1][0]);
+    } else {
+        bounds = fluid.copy(maxBounds);
+    }
+    hortis.expandBounds(bounds, 0.1, latRes * 6, longRes * 6); // mapBox fitBounds are a bit tight
+    return bounds;
+};
+
+/**
  * Index observations into grid cells, by one query grouping them by cell.
  * @param {VizPackage} pkg - The data package
  * @param {Selection} selection - The observations to be gridded
  * @param {Object} cellExpr - The expression of each observation's cell
- * @param {Number} latRes - The grid resolution for latitude
- * @param {Number} longRes - The grid resolution for longitude
- * @param {Number[][]} maxBounds - The bounds of all observations, used if there are none to be gridded
  * @param {String} taxonField - The field of the observations holding the taxon counted in each cell
  * @return {Object} The grid, with members `buckets`, a map of cell id to bucket, each with member `obsCount`,
- * `maxObsCount` and `bounds`, and the method `taxaOf`, accepting a cell id and returning a map of each taxon id
+ * and `maxObsCount`, and the method `taxaOf`, accepting a cell id and returning a map of each taxon id
  * observed in it to its number of observations
  */
-hortis.obsQuantiser.indexObs = function (pkg, selection, cellExpr, latRes, longRes, maxBounds, taxonField) {
+hortis.obsQuantiser.indexObs = function (pkg, selection, cellExpr, taxonField) {
     const now = Date.now();
     const bareCellExpr = hortis.bareQuery(cellExpr);
     const result = hortis.query(pkg, {
         from: "obs",
         let: {cell: bareCellExpr},
         groupBy: ["cell"],
-        measures: {records: {count: true}, bounds: {extent: ["decimalLongitude", "decimalLatitude"]}}
+        measures: {records: {count: true}}
     }, selection);
-    const grid = {bounds: hortis.initBounds(), maxObsCount: 0, buckets: {}};
+    const grid = {maxObsCount: 0, buckets: {}};
     for (let g = 0; g < result.groups; ++g) {
         const obsCount = result.measures.records[g];
-        const extent = result.measures.bounds[g];
         grid.buckets[hortis.obsQuantiser.cellId(result.keys.cell[g])] = {obsCount};
         grid.maxObsCount = Math.max(grid.maxObsCount, obsCount);
-        hortis.updateBounds(grid.bounds, extent[0][1], extent[0][0]);
-        hortis.updateBounds(grid.bounds, extent[1][1], extent[1][0]);
     }
-    if (result.groups === 0) {
-        grid.bounds = fluid.copy(maxBounds);
-    }
-    hortis.expandBounds(grid.bounds, 0.1, latRes * 6, longRes * 6); // mapBox fitBounds are a bit tight
     const taxaCache = new Map();
     grid.taxaOf = function (cellId, field = taxonField) {
         const key = cellId + "|" + field;
@@ -4787,6 +4861,7 @@ fluid.def("hortis.libreMap.withObsGrid", {
         $component: {
             $layers: "hortis.obsQuantiser",
             gridResolution: "{libreMap}.gridResolution",
+            viewBounds: "{libreMap}.viewBounds",
             pkg: "{vizLoader}.pkg",
             selection: "{vizLoader}.finalFilteredObs"
         }
@@ -4802,6 +4877,10 @@ fluid.def("hortis.libreMap.withObsGrid", {
     // Markers are shown for observations within this proportion of the viewport's size beyond it, so that panning a
     // little doesn't uncover unmarked observations
     markerPadding: 0.5,
+    // The greatest offset in degrees by which a marker is displaced from its observation's position, so that the markers
+    // of observations recorded at one point, e.g. with coordinates rounded to 3 or 4 decimal places, may be told apart.
+    // It is small compared to 0.0001 degrees, so that a marker stays within the precision of its coordinates
+    markerFuzz: 0.00002,
     // The field holding the stable id of an observation, by which a selected record is held in the URL - an
     // observation without one is identified by its index
     recordIdField: "occurrenceID",
@@ -4859,7 +4938,7 @@ fluid.def("hortis.libreMap.withObsGrid", {
     // Whether the grid is shown - it fades away whilst markers are shown in its place
     gridShown: "$compute:hortis.libreMap.gridShown({self}.gridVisible, {self}.showMarkers)",
     gridOpacity: "$compute:hortis.libreMap.computeGridOpacity({self}.gridShown, {self}.fillOpacity)",
-    gridBounds: "{self}.obsQuantiser.grid.bounds",
+    gridBounds: "{self}.obsQuantiser.fitBounds",
     gridFeature: `$compute:hortis.libreMap.obsGridFeature({self}.obsQuantiser.grid, {self}.obsQuantiser.latResolution,
         {self}.obsQuantiser.longResolution, {self}.maxObsCountOverride, {self}.countTransform)`,
     updateObsGrid: "$effect:hortis.libreMap.updateObsGrid({self}, {self}.readyMap, {self}.gridFeature, {self}.gridOpacity)",
@@ -5247,10 +5326,11 @@ fluid.def("hortis.libreMap.gridSelector", {
     // The hovered cell is held at hoverId by hortis.withTooltip - by default no tooltip is shown for it
     renderTooltip: "$method:hortis.tooltip.none",
     filterSummary: "$compute:hortis.libreMap.gridSelector.summarise({self}.filterState)",
-    handle: "$method:hortis.libreMap.gridSelector.handle({self}, {libreMap}.map, {0}:event)",
+    handle: "$method:hortis.libreMap.gridSelector.handle({self}, {libreMap}, {0}:event)",
     resetSelection: "$method:hortis.libreMap.gridSelector.reset({self})",
     reset: "$method:hortis.libreMap.gridSelector.reset({self})",
-    predicates: "$compute:hortis.libreMap.gridSelector.predicates({self}.filterState, {libreMap}.obsQuantiser.cellExpr)",
+    predicates: `$compute:hortis.libreMap.gridSelector.predicates({self}.filterState, {libreMap}.obsQuantiser.gridResolution,
+        {libreMap}.obsQuantiser.baseLatitude)`,
     hover: {
         $bindable: {
             bind: "hortis.libreMap.gridSelector.bindHover({self}, {libreMap}, {libreMap}.map)",
@@ -5259,10 +5339,11 @@ fluid.def("hortis.libreMap.gridSelector", {
     }
 });
 
-hortis.libreMap.gridSelector.handle = function (that, map, e) {
-    const cellId = hortis.libreMap.eventToProp(map, e, "cellId");
+hortis.libreMap.gridSelector.handle = function (that, libreMap, e) {
+    const cellId = hortis.libreMap.eventToProp(libreMap.map, e, "cellId");
     if (cellId) {
-        that.filterState = cellId;
+        const quantiser = libreMap.obsQuantiser;
+        that.filterState = hortis.obsQuantiser.selectionId(cellId, quantiser.cellResolution, quantiser.gridResolution);
     }
     return !!cellId;
 };
@@ -5277,12 +5358,19 @@ hortis.libreMap.gridSelector.summarise = function (filterState) {
 
 /**
  * Compute the predicates of the selection of a cell of the grid.
- * @param {String|null} selectedCell - The id of the selected cell, if any
- * @param {Object} cellExpr - The expression of each observation's cell
+ * @param {String|null} selectedCell - The id of the selected cell, if any, as written by hortis.obsQuantiser.selectionId
+ * @param {Number} gridResolution - The coarsest resolution in metres of the grid
+ * @param {Number} baseLatitude - The latitude at which a cell is of its resolution
  * @return {Object[]} The predicates
  */
-hortis.libreMap.gridSelector.predicates = (selectedCell, cellExpr) => selectedCell === null ? [] :
-    [{field: cellExpr, op: "=", value: hortis.obsQuantiser.cellNumber(selectedCell)}];
+hortis.libreMap.gridSelector.predicates = function (selectedCell, gridResolution, baseLatitude) {
+    let togo = [];
+    if (selectedCell !== null) {
+        const {cellId, resolution} = hortis.obsQuantiser.parseSelectionId(selectedCell, gridResolution);
+        togo = [{field: hortis.obsQuantiser.cellExpr(resolution, baseLatitude), op: "=", value: hortis.obsQuantiser.cellNumber(cellId)}];
+    }
+    return togo;
+};
 
 hortis.libreMap.gridSelector.bindHover = function (that, libreMap, map) {
     const listener = e => {
@@ -5540,10 +5628,43 @@ hortis.libreMap.addMarker = function (layer, row) {
     element.addEventListener("click", () => that.recordSelector.select(row));
     layer.rowOfElement.set(element, row);
     const marker = new maplibregl.Marker({element, anchor: "bottom"})
-        .setLngLat(hortis.rowPoint(row)).addTo(map);
+        .setLngLat(hortis.libreMap.fuzzPoint(hortis.rowPoint(row), row, that.markerFuzz)).addTo(map);
     // Once the marker is in the document with its initial opacity, so that it fades in
     window.requestAnimationFrame(() => element.classList.add("imerss-obs-marker-visible"));
     return {marker, element};
+};
+
+/**
+ * Compute a pseudorandom number in [0, 1) from an integer, the same each time for the same integer - the "mulberry32"
+ * generator, taking the integer as its state.
+ * @param {Number} seed - The integer
+ * @return {Number} The number
+ */
+hortis.libreMap.seededRandom = function (seed) {
+    let t = (seed + 0x6D2B79F5) | 0;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/**
+ * Displace an observation's position by a small offset, so that the markers of observations recorded at one point
+ * don't stack upon each other. The offset is drawn from the observation's row index, so that its marker lands in the
+ * same place each time it is drawn.
+ * @param {Number[]} point - The observation's position, as [long, lat]
+ * @param {Object} row - The observation
+ * @param {Number} fuzz - The greatest offset in degrees in either direction
+ * @return {Number[]} The displaced position, as [long, lat]
+ */
+hortis.libreMap.fuzzPoint = function (point, row, fuzz) {
+    let togo = point;
+    const index = row[hortis.qdl.rowIndexSymbol];
+    if (fuzz > 0 && Number.isInteger(index)) {
+        const dLong = (hortis.libreMap.seededRandom(index * 2) * 2 - 1) * fuzz;
+        const dLat = (hortis.libreMap.seededRandom(index * 2 + 1) * 2 - 1) * fuzz;
+        togo = [point[0] + dLong, point[1] + dLat];
+    }
+    return togo;
 };
 
 /** Tooltips shown by tapping, on touch screens **/
@@ -7016,7 +7137,7 @@ fluid.endSFCScript();
                 vizFile: "data/dataPaper-II/Salish_Sea_marine_diatom_records_consolidated_aligned_2025-03.viz",
             });
         </script>
-    <script data-fluid-indent="after:4" data-fluid-hydrated="" id="hortis-query-cache" type="application/json">{"784dfcf6-03e6bc0f3aa0bd71":{"rowCount":4803,"count":4803,"selection":{"$selection":4803,"runs":{"$typed":"Int32Array","base64":"AAAAAMMSAAA="}}},"35b32898-03e6bc0f3aa0bd71":{"count":4803,"bounds":[[-125.232826,47.17],[-122.24312,50.316667]]},"23027c64-03e6bc0f3aa0bd71|784dfcf6-03e6bc0f3aa0bd71":{"groups":152,"keys":{"cell":{"$typed":"Float64Array","base64":"AADm3P98JEIAAOLc/4gkQgAAAt3/niRCAADy3P+mJEIAAAjd/6wkQgAA/tz/riRCAAAO3f+wJEIAAP7c/7QkQgAA8tz/vCRCAAAE3f/MJEIAAArd/9wkQgAA1Nz/3iRCAADU3P/iJEIAAOjc/+YkQgAA6tz/5iRCAAC43P/uJEIAALjc//AkQgAApNz/9CRCAACu3P/0JEIAALDc//QkQgAA+Nz/9CRCAACg3P/2JEIAAKrc//YkQgAArNz/9iRCAACw3P/2JEIAALTc//YkQgAAlNz/+CRCAACW3P/4JEIAAJrc//gkQgAAnNz/+CRCAACe3P/4JEIAAKDc//gkQgAAotz/+CRCAACk3P/4JEIAAKbc//gkQgAAqNz/+CRCAACQ3P/6JEIAAJLc//okQgAAlNz/+iRCAACW3P/6JEIAAJjc//okQgAAuNz/+iRCAACM3P/8JEIAAJjc//wkQgAAmtz//CRCAACE3P8AJUIAAKLc/wAlQgAAwNz/ACVCAAB+3P8CJUIAAJzc/wIlQgAAoNz/AiVCAACi3P8CJUIAAHLc/wQlQgAAetz/BCVCAACO3P8EJUIAAMTc/wQlQgAAaNz/BiVCAAB03P8GJUIAAHjc/wYlQgAAutz/BiVCAADA3P8GJUIAAMLc/wYlQgAAbNz/CCVCAABy3P8IJUIAAMbc/wglQgAAWtz/CiVCAABq3P8KJUIAAG7c/wolQgAAwNz/CiVCAABS3P8MJUIAAGTc/wwlQgAAZtz/DCVCAABo3P8MJUIAAGrc/wwlQgAAYtz/DiVCAABU3P8QJUIAAFzc/xAlQgAAXtz/ECVCAABO3P8SJUIAAFDc/xIlQgAAUtz/EiVCAABW3P8SJUIAAFjc/xIlQgAAWtz/EiVCAABc3P8SJUIAAG7c/xIlQgAAzNz/EiVCAABS3P8UJUIAAFrc/xQlQgAAUNz/FiVCAABS3P8WJUIAAFTc/xYlQgAAsNz/FiVCAABO3P8YJUIAAFDc/xglQgAAZNz/GCVCAACy3P8cJUIAALLc/yAlQgAAvNz/ICVCAAC+3P8gJUIAANDc/yAlQgAA4Nz/ICVCAAC+3P8iJUIAAMDc/zglQgAArtz/OiVCAADA3P86JUIAALrc/zwlQgAAuNz/PiVCAAC63P8+JUIAALLc/0AlQgAArtz/QiVCAACy3P9CJUIAALTc/0IlQgAArNz/RCVCAACu3P9EJUIAAKzc/0YlQgAArtz/RiVCAACq3P9IJUIAAKzc/0glQgAArtz/SCVCAACw3P9IJUIAAKLc/0olQgAArNz/SiVCAACu3P9KJUIAALDc/0olQgAA1Nz/SiVCAADO3P9MJUIAAJ7c/1glQgAApNz/WCVCAACc3P9cJUIAAJDc/14lQgAAktz/XiVCAACc3P9eJUIAAMrc/14lQgAAktz/YCVCAADK3P9mJUIAAN7c/2glQgAAgtz/aiVCAACi3P9wJUIAAHTc/34lQgAAwtz/gCVCAACc3P+MJUIAAJrc/44lQgAAnNz/jiVCAACU3P+cJUIAAD7c/7olQgAAPtz/vCVCAAA03P/EJUIAADTc/8YlQgAAOtz/zCVCAAA83P/MJUIAAETc/9olQg=="}},"measures":{"records":{"$typed":"Uint32Array","base64":"AQAAAAMAAAA6AAAAAgAAAAIAAAABAAAABAAAAAEAAAACAAAAAgAAAAQAAAABAAAACAAAAAYAAAADAAAAAwAAAAEAAAABAAAAAwAAAAQAAAA/AAAAAwAAAAMAAAABAAAAAwAAAAEAAAAFAAAAAgAAAAQAAAABAAAAAgAAAAEAAAABAAAAAgAAAAQAAAADAAAAAQAAAAQAAAADAAAAAwAAAAMAAAABAAAABAAAAAEAAAABAAAAAwAAAAsAAABqAAAABAAAAAEAAAABAAAAAQAAAAEAAAACAAAADQAAAAEAAAABAAAAAwAAAAIAAAABAAAAAQAAAAMAAAABAAAAAgAAAAUAAAADAAAAAwAAAAIAAAABAAAAAQAAAAEAAAAHAAAABAAAAAMAAAAEAAAABAAAAAQAAAALAAAAAwAAAAEAAAACAAAAAwAAAAIAAAADAAAAAQAAAAIAAAABAAAABwAAAAEAAAAHAAAABwAAAAIAAAACAAAABQAAAAYAAAACAAAAuAAAAAEAAAABAAAABAAAAAEAAAACAAAAAQAAADwAAAABAAAABgAAAAUAAAArAAAAigAAAAEAAAABAAAAVwMAAAIAAAAEAAAAAwAAAAIAAAADAAAAKQAAAKsCAAABAAAAAQAAAAEAAAA6AAAAAgAAAAIAAAABAAAABgAAAAQAAAACAAAABAAAAAEAAAADAAAABAAAAAIAAAABAAAAAgAAAAsAAAABAAAABAAAAAEAAAABAAAAAQAAAAEAAAACAAAAAQAAAFgIAAABAAAABAAAAAEAAAABAAAAAQAAAAEAAAA="},"bounds":[[[-122.79,47.17],[-122.79,47.17]],[[-122.85,47.27],[-122.85,47.27]],[[-122.41,47.46],[-122.41,47.46]],[[-122.620995,47.54833],[-122.620995,47.54833]],[[-122.320236,47.601372],[-122.320236,47.601372]],[[-122.46,47.61],[-122.46,47.61]],[[-122.253683,47.62722],[-122.24312,47.631598]],[[-122.46,47.67],[-122.46,47.67]],[[-122.633333,47.733333],[-122.633333,47.733333]],[[-122.37,47.88],[-122.37,47.88]],[[-122.3,48.02],[-122.3,48.02]],[[-123.0257,48.0405],[-123.0257,48.0405]],[[-123.04,48.08],[-123.04,48.08]],[[-122.76046,48.117104],[-122.76046,48.117104]],[[-122.75,48.116667],[-122.75,48.116667]],[[-123.428662,48.195394],[-123.428662,48.195394]],[[-123.4346,48.2006],[-123.4346,48.2006]],[[-123.697,48.235],[-123.697,48.235]],[[-123.558,48.245],[-123.558,48.245]],[[-123.5328,48.2498],[-123.5328,48.2498]],[[-122.55,48.24],[-122.55,48.24]],[[-123.737,48.267],[-123.737,48.267]],[[-123.615,48.263],[-123.615,48.263]],[[-123.59,48.257],[-123.59,48.257]],[[-123.538,48.254],[-123.528,48.267]],[[-123.488,48.262],[-123.488,48.262]],[[-123.925,48.278],[-123.902,48.285]],[[-123.885,48.278],[-123.885,48.278]],[[-123.837,48.2862],[-123.8183,48.287]],[[-123.81,48.272],[-123.81,48.272]],[[-123.787333,48.272],[-123.787333,48.272]],[[-123.738,48.277],[-123.738,48.277]],[[-123.713,48.272],[-123.713,48.272]],[[-123.705,48.27],[-123.705,48.27]],[[-123.67,48.27],[-123.665,48.282]],[[-123.63,48.283],[-123.63,48.283]],[[-123.958,48.295],[-123.958,48.295]],[[-123.935,48.3],[-123.935,48.3]],[[-123.9234,48.297],[-123.9234,48.297]],[[-123.892333,48.2935],[-123.892333,48.2935]],[[-123.86,48.293],[-123.86,48.293]],[[-123.432,48.297],[-123.432,48.297]],[[-124.013664,48.308],[-124.012,48.322168]],[[-123.863,48.307],[-123.863,48.307]],[[-123.828,48.32],[-123.828,48.32]],[[-124.135,48.348],[-124.135,48.348]],[[-123.716667,48.35],[-123.716667,48.35]],[[-123.3,48.35],[-123.3,48.35]],[[-124.205,48.367],[-124.205,48.367]],[[-123.81,48.36],[-123.81,48.36]],[[-123.75,48.366667],[-123.75,48.366667]],[[-123.716667,48.366667],[-123.716667,48.366667]],[[-124.378,48.395],[-124.378,48.395]],[[-124.275,48.383],[-124.275,48.383]],[[-123.983333,48.383333],[-123.983333,48.383333]],[[-123.27,48.39],[-123.27,48.39]],[[-124.511,48.406],[-124.511,48.406]],[[-124.357,48.398401],[-124.348918,48.41]],[[-124.309,48.4019],[-124.309,48.4019]],[[-123.394444,48.397222],[-123.394444,48.397222]],[[-123.320839,48.409934],[-123.320839,48.409934]],[[-123.294167,48.411944],[-123.294167,48.411944]],[[-124.465,48.428],[-124.465,48.428]],[[-124.3694,48.4182],[-124.3694,48.4182]],[[-123.233333,48.416667],[-123.233333,48.416667]],[[-124.693,48.432],[-124.693,48.432]],[[-124.487,48.438],[-124.487,48.438]],[[-124.435,48.433],[-124.435,48.433]],[[-123.3,48.433333],[-123.3,48.433333]],[[-124.82,48.465],[-124.82,48.465]],[[-124.562,48.462],[-124.562,48.462]],[[-124.552,48.455],[-124.53,48.463]],[[-124.525,48.452],[-124.505,48.453]],[[-124.4821,48.461],[-124.4821,48.461]],[[-124.592,48.475],[-124.592,48.475]],[[-124.775,48.502],[-124.775,48.502]],[[-124.682,48.492],[-124.667,48.498]],[[-124.663,48.487],[-124.645,48.49]],[[-124.861,48.5167],[-124.861,48.5167]],[[-124.832667,48.516667],[-124.832667,48.516667]],[[-124.8265,48.516667],[-124.8265,48.516667]],[[-124.773,48.517],[-124.773,48.517]],[[-124.74,48.515],[-124.737,48.517]],[[-124.715,48.503],[-124.715,48.503]],[[-124.683,48.505],[-124.683,48.505]],[[-124.420441,48.520221],[-124.420441,48.520221]],[[-123.151846,48.514891],[-123.151846,48.514891]],[[-124.813,48.527],[-124.803,48.537]],[[-124.703,48.53],[-124.703,48.53]],[[-124.847,48.553],[-124.847,48.553]],[[-124.823,48.543],[-124.823,48.543]],[[-124.795,48.552],[-124.795,48.552]],[[-123.5333,48.5523],[-123.5333,48.5523]],[[-124.878,48.563],[-124.878,48.563]],[[-124.855,48.557],[-124.855,48.557]],[[-124.583,48.562],[-124.583,48.562]],[[-123.5,48.6],[-123.5,48.6]],[[-123.5005,48.6375],[-123.5005,48.6375]],[[-123.364826,48.644376],[-123.364826,48.644376]],[[-123.346367,48.643239],[-123.340437,48.646621]],[[-123.0833,48.6333],[-123.0833,48.6333]],[[-122.87,48.64],[-122.87,48.64]],[[-123.342419,48.647095],[-123.342419,48.647095]],[[-123.316441,48.851855],[-123.301355,48.862271]],[[-123.55,48.866667],[-123.55,48.866667]],[[-123.31506,48.875788],[-123.310833,48.877058]],[[-123.403831,48.89114],[-123.39941,48.896628]],[[-123.409291,48.899782],[-123.408337,48.90074]],[[-123.408165,48.90031],[-123.407184,48.900789]],[[-123.509788,48.931643],[-123.509788,48.931643]],[[-123.545494,48.950585],[-123.545494,48.950585]],[[-123.515153,48.936266],[-123.501377,48.940726]],[[-123.488181,48.949831],[-123.48272,48.952048]],[[-123.57532,48.956519],[-123.573732,48.957349]],[[-123.571887,48.957433],[-123.551902,48.965132]],[[-123.578024,48.986435],[-123.575385,48.988356]],[[-123.568719,48.971723],[-123.553387,48.977591]],[[-123.606748,49.003983],[-123.606748,49.003983]],[[-123.596277,48.98996],[-123.579483,48.996221]],[[-123.558369,49.002527],[-123.558369,49.002527]],[[-123.535881,49.005793],[-123.535881,49.005793]],[[-123.730376,49.020036],[-123.730376,49.020036]],[[-123.593903,49.012069],[-123.572934,49.014801]],[[-123.555218,49.016776],[-123.550036,49.019049]],[[-123.544464,49.007144],[-123.537254,49.019079]],[[-123.034801,49.015364],[-123.034801,49.015364]],[[-123.11,49.03],[-123.11,49.03]],[[-123.783333,49.133333],[-123.783333,49.133333]],[[-123.7,49.133333],[-123.7,49.133333]],[[-123.8,49.183333],[-123.8,49.183333]],[[-123.968369,49.199806],[-123.968369,49.199806]],[[-123.95,49.2],[-123.95,49.2]],[[-123.8,49.2],[-123.8,49.2]],[[-123.17,49.2],[-123.17,49.2]],[[-123.95,49.216667],[-123.95,49.216667]],[[-123.183333,49.266667],[-123.183333,49.266667]],[[-122.8896,49.2918],[-122.8896,49.2918]],[[-124.166667,49.3],[-124.166667,49.3]],[[-123.72,49.36],[-123.72,49.36]],[[-124.361667,49.476667],[-124.361667,49.476667]],[[-123.291608,49.509552],[-123.291608,49.509552]],[[-123.799722,49.6],[-123.799722,49.6]],[[-123.829722,49.625],[-123.829722,49.625]],[[-123.799722,49.63],[-123.799722,49.63]],[[-123.906667,49.745],[-123.906667,49.745]],[[-125.0992,50.0307],[-125.0992,50.0307]],[[-125.100496,50.044275],[-125.100496,50.044275]],[[-125.22155,50.11535],[-125.2201,50.117787]],[[-125.232826,50.122741],[-125.232826,50.122741]],[[-125.135833,50.183056],[-125.135833,50.183056]],[[-125.125,50.182778],[-125.125,50.182778]],[[-125.016667,50.316667],[-125.016667,50.316667]]]}},"4383afa1-03e6bc0f3aa0bd71|784dfcf6-03e6bc0f3aa0bd71":{"count":4803,"values":{"$typed":"Float64Array","base64":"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"}}}</script>
+    <script data-fluid-indent="after:4" data-fluid-hydrated="" id="hortis-query-cache" type="application/json">{"784dfcf6-03e6bc0f3aa0bd71":{"rowCount":4803,"count":4803,"selection":{"$selection":4803,"runs":{"$typed":"Int32Array","base64":"AAAAAMMSAAA="}}},"35b32898-03e6bc0f3aa0bd71":{"count":4803,"bounds":[[-125.232826,47.17],[-122.24312,50.316667]]},"35b32898-03e6bc0f3aa0bd71|784dfcf6-03e6bc0f3aa0bd71":{"count":4803,"bounds":[[-125.232826,47.17],[-122.24312,50.316667]]},"d4fbc04e-03e6bc0f3aa0bd71|784dfcf6-03e6bc0f3aa0bd71":{"groups":152,"keys":{"cell":{"$typed":"Float64Array","base64":"AADm3P98JEIAAOLc/4gkQgAAAt3/niRCAADy3P+mJEIAAAjd/6wkQgAA/tz/riRCAAAO3f+wJEIAAP7c/7QkQgAA8tz/vCRCAAAE3f/MJEIAAArd/9wkQgAA1Nz/3iRCAADU3P/iJEIAAOjc/+YkQgAA6tz/5iRCAAC43P/uJEIAALjc//AkQgAApNz/9CRCAACu3P/0JEIAALDc//QkQgAA+Nz/9CRCAACg3P/2JEIAAKrc//YkQgAArNz/9iRCAACw3P/2JEIAALTc//YkQgAAlNz/+CRCAACW3P/4JEIAAJrc//gkQgAAnNz/+CRCAACe3P/4JEIAAKDc//gkQgAAotz/+CRCAACk3P/4JEIAAKbc//gkQgAAqNz/+CRCAACQ3P/6JEIAAJLc//okQgAAlNz/+iRCAACW3P/6JEIAAJjc//okQgAAuNz/+iRCAACM3P/8JEIAAJjc//wkQgAAmtz//CRCAACE3P8AJUIAAKLc/wAlQgAAwNz/ACVCAAB+3P8CJUIAAJzc/wIlQgAAoNz/AiVCAACi3P8CJUIAAHLc/wQlQgAAetz/BCVCAACO3P8EJUIAAMTc/wQlQgAAaNz/BiVCAAB03P8GJUIAAHjc/wYlQgAAutz/BiVCAADA3P8GJUIAAMLc/wYlQgAAbNz/CCVCAABy3P8IJUIAAMbc/wglQgAAWtz/CiVCAABq3P8KJUIAAG7c/wolQgAAwNz/CiVCAABS3P8MJUIAAGTc/wwlQgAAZtz/DCVCAABo3P8MJUIAAGrc/wwlQgAAYtz/DiVCAABU3P8QJUIAAFzc/xAlQgAAXtz/ECVCAABO3P8SJUIAAFDc/xIlQgAAUtz/EiVCAABW3P8SJUIAAFjc/xIlQgAAWtz/EiVCAABc3P8SJUIAAG7c/xIlQgAAzNz/EiVCAABS3P8UJUIAAFrc/xQlQgAAUNz/FiVCAABS3P8WJUIAAFTc/xYlQgAAsNz/FiVCAABO3P8YJUIAAFDc/xglQgAAZNz/GCVCAACy3P8cJUIAALLc/yAlQgAAvNz/ICVCAAC+3P8gJUIAANDc/yAlQgAA4Nz/ICVCAAC+3P8iJUIAAMDc/zglQgAArtz/OiVCAADA3P86JUIAALrc/zwlQgAAuNz/PiVCAAC63P8+JUIAALLc/0AlQgAArtz/QiVCAACy3P9CJUIAALTc/0IlQgAArNz/RCVCAACu3P9EJUIAAKzc/0YlQgAArtz/RiVCAACq3P9IJUIAAKzc/0glQgAArtz/SCVCAACw3P9IJUIAAKLc/0olQgAArNz/SiVCAACu3P9KJUIAALDc/0olQgAA1Nz/SiVCAADO3P9MJUIAAJ7c/1glQgAApNz/WCVCAACc3P9cJUIAAJDc/14lQgAAktz/XiVCAACc3P9eJUIAAMrc/14lQgAAktz/YCVCAADK3P9mJUIAAN7c/2glQgAAgtz/aiVCAACi3P9wJUIAAHTc/34lQgAAwtz/gCVCAACc3P+MJUIAAJrc/44lQgAAnNz/jiVCAACU3P+cJUIAAD7c/7olQgAAPtz/vCVCAAA03P/EJUIAADTc/8YlQgAAOtz/zCVCAAA83P/MJUIAAETc/9olQg=="}},"measures":{"records":{"$typed":"Uint32Array","base64":"AQAAAAMAAAA6AAAAAgAAAAIAAAABAAAABAAAAAEAAAACAAAAAgAAAAQAAAABAAAACAAAAAYAAAADAAAAAwAAAAEAAAABAAAAAwAAAAQAAAA/AAAAAwAAAAMAAAABAAAAAwAAAAEAAAAFAAAAAgAAAAQAAAABAAAAAgAAAAEAAAABAAAAAgAAAAQAAAADAAAAAQAAAAQAAAADAAAAAwAAAAMAAAABAAAABAAAAAEAAAABAAAAAwAAAAsAAABqAAAABAAAAAEAAAABAAAAAQAAAAEAAAACAAAADQAAAAEAAAABAAAAAwAAAAIAAAABAAAAAQAAAAMAAAABAAAAAgAAAAUAAAADAAAAAwAAAAIAAAABAAAAAQAAAAEAAAAHAAAABAAAAAMAAAAEAAAABAAAAAQAAAALAAAAAwAAAAEAAAACAAAAAwAAAAIAAAADAAAAAQAAAAIAAAABAAAABwAAAAEAAAAHAAAABwAAAAIAAAACAAAABQAAAAYAAAACAAAAuAAAAAEAAAABAAAABAAAAAEAAAACAAAAAQAAADwAAAABAAAABgAAAAUAAAArAAAAigAAAAEAAAABAAAAVwMAAAIAAAAEAAAAAwAAAAIAAAADAAAAKQAAAKsCAAABAAAAAQAAAAEAAAA6AAAAAgAAAAIAAAABAAAABgAAAAQAAAACAAAABAAAAAEAAAADAAAABAAAAAIAAAABAAAAAgAAAAsAAAABAAAABAAAAAEAAAABAAAAAQAAAAEAAAACAAAAAQAAAFgIAAABAAAABAAAAAEAAAABAAAAAQAAAAEAAAA="}}},"4383afa1-03e6bc0f3aa0bd71|784dfcf6-03e6bc0f3aa0bd71":{"count":4803,"values":{"$typed":"Float64Array","base64":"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"}}}</script>
     </head>
 
     <body>

@@ -467,21 +467,82 @@ hortis.obsBounds = function (rows) {
 
 fluid.def("hortis.obsQuantiser", {
     $layers: "fluid.component",
-    /** Grid resolution in metres */
+    /** Grid resolution in metres - the coarsest, if the grid adapts to the viewport */
     gridResolution: 100,
     baseLatitude: 49,
+    // Whether the grid refines as the map zooms in - whilst a cell would be more than half the viewport's extent, it is
+    // halved, down to minGridResolution
+    adaptiveGrid: true,
+    minGridResolution: 20,
+    // The map's viewport, with members `west`, `south`, `east` and `north`, or null if unknown
+    viewBounds: null,
+    // The resolution in metres of the grid as drawn
+    cellResolution: `$compute:hortis.obsQuantiser.cellResolution({self}.gridResolution, {self}.viewBounds, {self}.adaptiveGrid,
+        {self}.minGridResolution)`,
     // pkg: VizPackage - the data package
     // selection: Selection - the observations to be gridded
     // The field of the observations holding the taxon counted in each cell, e.g. by a cell's tooltip
     taxonField: "iNaturalistTaxonId",
     // The expression of the query description language computing each observation's cell - see qdl.js
-    cellExpr: "$compute:hortis.obsQuantiser.cellExpr({self}.gridResolution, {self}.baseLatitude)",
-    longResolution: "$compute:hortis.metresToLong({self}.gridResolution, {self}.baseLatitude)",
+    cellExpr: "$compute:hortis.obsQuantiser.cellExpr({self}.cellResolution, {self}.baseLatitude)",
+    longResolution: "$compute:hortis.metresToLong({self}.cellResolution, {self}.baseLatitude)",
     latResolution: "$compute:hortis.longToLat({self}.longResolution, {self}.baseLatitude)",
+    // The resolutions of the coarsest grid, by which the bounds fitted by the map are padded - these must not follow the
+    // grid as drawn, or fitting the map to the bounds would refine the grid, which would change the bounds in turn
+    baseLongResolution: "$compute:hortis.metresToLong({self}.gridResolution, {self}.baseLatitude)",
+    baseLatResolution: "$compute:hortis.longToLat({self}.baseLongResolution, {self}.baseLatitude)",
     maxBounds: "$compute:hortis.obsQuantiser.allBounds({self}.pkg)",
-    grid: `$compute:hortis.obsQuantiser.indexObs({self}.pkg, {self}.selection, {self}.cellExpr, {self}.latResolution, {self}.longResolution,
-        {self}.maxBounds, {self}.taxonField)`
+    // The bounds to which the map is fitted - computed from the selection alone, and not from the grid, so that the
+    // grid's refining as the map zooms doesn't recompute them, which would fit the map to them once more
+    fitBounds: `$compute:hortis.obsQuantiser.fitBounds({self}.pkg, {self}.selection, {self}.maxBounds, {self}.baseLatResolution,
+        {self}.baseLongResolution)`,
+    grid: "$compute:hortis.obsQuantiser.indexObs({self}.pkg, {self}.selection, {self}.cellExpr, {self}.taxonField)"
 });
+
+/**
+ * Compute the resolution of the grid as drawn - the coarsest resolution, halved whilst a cell would be more than half
+ * the smaller extent of the viewport, so that the grid refines as the map zooms in.
+ * @param {Number} gridResolution - The coarsest resolution in metres
+ * @param {Object|null} viewBounds - The viewport, with members `west`, `south`, `east` and `north`, or null if unknown
+ * @param {Boolean} adaptiveGrid - Whether the grid adapts to the viewport at all
+ * @param {Number} minGridResolution - The finest resolution in metres to which the grid is refined
+ * @return {Number} The resolution in metres
+ */
+hortis.obsQuantiser.cellResolution = function (gridResolution, viewBounds, adaptiveGrid, minGridResolution) {
+    let resolution = gridResolution;
+    if (adaptiveGrid && viewBounds) {
+        const midLat = (viewBounds.north + viewBounds.south) / 2;
+        const width = (viewBounds.east - viewBounds.west) * hortis.longitudeLength(midLat);
+        const height = (viewBounds.north - viewBounds.south) * hortis.latitudeLength(midLat);
+        const extent = Math.min(width, height);
+        while (resolution > extent / 2 && resolution / 2 >= minGridResolution) {
+            resolution /= 2;
+        }
+    }
+    return resolution;
+};
+
+/**
+ * Write the id of a cell of a grid of a given resolution, as held by the grid selector - the cell's id, followed by
+ * "@" and the resolution if that is not the grid's coarsest, so that a selection keeps to its cell as the grid adapts.
+ * @param {String} cellId - The cell's id within its grid
+ * @param {Number} cellResolution - The resolution in metres of the cell's grid
+ * @param {Number} gridResolution - The coarsest resolution in metres
+ * @return {String} The selection's id
+ */
+hortis.obsQuantiser.selectionId = (cellId, cellResolution, gridResolution) =>
+    cellResolution === gridResolution ? cellId : cellId + "@" + cellResolution;
+
+/**
+ * Read a selection's id, as written by hortis.obsQuantiser.selectionId.
+ * @param {String} selectionId - The selection's id
+ * @param {Number} gridResolution - The coarsest resolution in metres, taken if the id names none
+ * @return {Object} Members `cellId` and `resolution`
+ */
+hortis.obsQuantiser.parseSelectionId = function (selectionId, gridResolution) {
+    const [cellId, resolution] = String(selectionId).split("@");
+    return {cellId, resolution: resolution === undefined ? gridResolution : Number(resolution)};
+};
 
 /**
  * The expression of the query description language computing each observation's cell of a grid.
@@ -539,40 +600,53 @@ hortis.obsQuantiser.allBounds = function (pkg) {
 };
 
 /**
+ * Compute the bounds to which the map is fitted to show the selected observations, padded so that they don't sit at
+ * its very edge.
+ * @param {VizPackage} pkg - The data package
+ * @param {Selection} selection - The selected observations
+ * @param {Number[][]} maxBounds - The bounds of all observations, used if none is selected
+ * @param {Number} latRes - The resolution for latitude by which the bounds are padded
+ * @param {Number} longRes - The resolution for longitude by which the bounds are padded
+ * @return {Number[][]} The bounds, as [[minLat, minLong], [maxLat, maxLong]]
+ */
+hortis.obsQuantiser.fitBounds = function (pkg, selection, maxBounds, latRes, longRes) {
+    const extent = hortis.query(pkg, {from: "obs", measures: {bounds: {extent: ["decimalLongitude", "decimalLatitude"]}}}, selection).bounds;
+    let bounds = hortis.initBounds();
+    if (extent) {
+        hortis.updateBounds(bounds, extent[0][1], extent[0][0]);
+        hortis.updateBounds(bounds, extent[1][1], extent[1][0]);
+    } else {
+        bounds = fluid.copy(maxBounds);
+    }
+    hortis.expandBounds(bounds, 0.1, latRes * 6, longRes * 6); // mapBox fitBounds are a bit tight
+    return bounds;
+};
+
+/**
  * Index observations into grid cells, by one query grouping them by cell.
  * @param {VizPackage} pkg - The data package
  * @param {Selection} selection - The observations to be gridded
  * @param {Object} cellExpr - The expression of each observation's cell
- * @param {Number} latRes - The grid resolution for latitude
- * @param {Number} longRes - The grid resolution for longitude
- * @param {Number[][]} maxBounds - The bounds of all observations, used if there are none to be gridded
  * @param {String} taxonField - The field of the observations holding the taxon counted in each cell
  * @return {Object} The grid, with members `buckets`, a map of cell id to bucket, each with member `obsCount`,
- * `maxObsCount` and `bounds`, and the method `taxaOf`, accepting a cell id and returning a map of each taxon id
+ * and `maxObsCount`, and the method `taxaOf`, accepting a cell id and returning a map of each taxon id
  * observed in it to its number of observations
  */
-hortis.obsQuantiser.indexObs = function (pkg, selection, cellExpr, latRes, longRes, maxBounds, taxonField) {
+hortis.obsQuantiser.indexObs = function (pkg, selection, cellExpr, taxonField) {
     const now = Date.now();
     const bareCellExpr = hortis.bareQuery(cellExpr);
     const result = hortis.query(pkg, {
         from: "obs",
         let: {cell: bareCellExpr},
         groupBy: ["cell"],
-        measures: {records: {count: true}, bounds: {extent: ["decimalLongitude", "decimalLatitude"]}}
+        measures: {records: {count: true}}
     }, selection);
-    const grid = {bounds: hortis.initBounds(), maxObsCount: 0, buckets: {}};
+    const grid = {maxObsCount: 0, buckets: {}};
     for (let g = 0; g < result.groups; ++g) {
         const obsCount = result.measures.records[g];
-        const extent = result.measures.bounds[g];
         grid.buckets[hortis.obsQuantiser.cellId(result.keys.cell[g])] = {obsCount};
         grid.maxObsCount = Math.max(grid.maxObsCount, obsCount);
-        hortis.updateBounds(grid.bounds, extent[0][1], extent[0][0]);
-        hortis.updateBounds(grid.bounds, extent[1][1], extent[1][0]);
     }
-    if (result.groups === 0) {
-        grid.bounds = fluid.copy(maxBounds);
-    }
-    hortis.expandBounds(grid.bounds, 0.1, latRes * 6, longRes * 6); // mapBox fitBounds are a bit tight
     const taxaCache = new Map();
     grid.taxaOf = function (cellId, field = taxonField) {
         const key = cellId + "|" + field;
@@ -622,6 +696,7 @@ fluid.def("hortis.libreMap.withObsGrid", {
         $component: {
             $layers: "hortis.obsQuantiser",
             gridResolution: "{libreMap}.gridResolution",
+            viewBounds: "{libreMap}.viewBounds",
             pkg: "{vizLoader}.pkg",
             selection: "{vizLoader}.finalFilteredObs"
         }
@@ -637,6 +712,10 @@ fluid.def("hortis.libreMap.withObsGrid", {
     // Markers are shown for observations within this proportion of the viewport's size beyond it, so that panning a
     // little doesn't uncover unmarked observations
     markerPadding: 0.5,
+    // The greatest offset in degrees by which a marker is displaced from its observation's position, so that the markers
+    // of observations recorded at one point, e.g. with coordinates rounded to 3 or 4 decimal places, may be told apart.
+    // It is small compared to 0.0001 degrees, so that a marker stays within the precision of its coordinates
+    markerFuzz: 0.00002,
     // The field holding the stable id of an observation, by which a selected record is held in the URL - an
     // observation without one is identified by its index
     recordIdField: "occurrenceID",
@@ -694,7 +773,7 @@ fluid.def("hortis.libreMap.withObsGrid", {
     // Whether the grid is shown - it fades away whilst markers are shown in its place
     gridShown: "$compute:hortis.libreMap.gridShown({self}.gridVisible, {self}.showMarkers)",
     gridOpacity: "$compute:hortis.libreMap.computeGridOpacity({self}.gridShown, {self}.fillOpacity)",
-    gridBounds: "{self}.obsQuantiser.grid.bounds",
+    gridBounds: "{self}.obsQuantiser.fitBounds",
     gridFeature: `$compute:hortis.libreMap.obsGridFeature({self}.obsQuantiser.grid, {self}.obsQuantiser.latResolution,
         {self}.obsQuantiser.longResolution, {self}.maxObsCountOverride, {self}.countTransform)`,
     updateObsGrid: "$effect:hortis.libreMap.updateObsGrid({self}, {self}.readyMap, {self}.gridFeature, {self}.gridOpacity)",
@@ -1082,10 +1161,11 @@ fluid.def("hortis.libreMap.gridSelector", {
     // The hovered cell is held at hoverId by hortis.withTooltip - by default no tooltip is shown for it
     renderTooltip: "$method:hortis.tooltip.none",
     filterSummary: "$compute:hortis.libreMap.gridSelector.summarise({self}.filterState)",
-    handle: "$method:hortis.libreMap.gridSelector.handle({self}, {libreMap}.map, {0}:event)",
+    handle: "$method:hortis.libreMap.gridSelector.handle({self}, {libreMap}, {0}:event)",
     resetSelection: "$method:hortis.libreMap.gridSelector.reset({self})",
     reset: "$method:hortis.libreMap.gridSelector.reset({self})",
-    predicates: "$compute:hortis.libreMap.gridSelector.predicates({self}.filterState, {libreMap}.obsQuantiser.cellExpr)",
+    predicates: `$compute:hortis.libreMap.gridSelector.predicates({self}.filterState, {libreMap}.obsQuantiser.gridResolution,
+        {libreMap}.obsQuantiser.baseLatitude)`,
     hover: {
         $bindable: {
             bind: "hortis.libreMap.gridSelector.bindHover({self}, {libreMap}, {libreMap}.map)",
@@ -1094,10 +1174,11 @@ fluid.def("hortis.libreMap.gridSelector", {
     }
 });
 
-hortis.libreMap.gridSelector.handle = function (that, map, e) {
-    const cellId = hortis.libreMap.eventToProp(map, e, "cellId");
+hortis.libreMap.gridSelector.handle = function (that, libreMap, e) {
+    const cellId = hortis.libreMap.eventToProp(libreMap.map, e, "cellId");
     if (cellId) {
-        that.filterState = cellId;
+        const quantiser = libreMap.obsQuantiser;
+        that.filterState = hortis.obsQuantiser.selectionId(cellId, quantiser.cellResolution, quantiser.gridResolution);
     }
     return !!cellId;
 };
@@ -1112,12 +1193,19 @@ hortis.libreMap.gridSelector.summarise = function (filterState) {
 
 /**
  * Compute the predicates of the selection of a cell of the grid.
- * @param {String|null} selectedCell - The id of the selected cell, if any
- * @param {Object} cellExpr - The expression of each observation's cell
+ * @param {String|null} selectedCell - The id of the selected cell, if any, as written by hortis.obsQuantiser.selectionId
+ * @param {Number} gridResolution - The coarsest resolution in metres of the grid
+ * @param {Number} baseLatitude - The latitude at which a cell is of its resolution
  * @return {Object[]} The predicates
  */
-hortis.libreMap.gridSelector.predicates = (selectedCell, cellExpr) => selectedCell === null ? [] :
-    [{field: cellExpr, op: "=", value: hortis.obsQuantiser.cellNumber(selectedCell)}];
+hortis.libreMap.gridSelector.predicates = function (selectedCell, gridResolution, baseLatitude) {
+    let togo = [];
+    if (selectedCell !== null) {
+        const {cellId, resolution} = hortis.obsQuantiser.parseSelectionId(selectedCell, gridResolution);
+        togo = [{field: hortis.obsQuantiser.cellExpr(resolution, baseLatitude), op: "=", value: hortis.obsQuantiser.cellNumber(cellId)}];
+    }
+    return togo;
+};
 
 hortis.libreMap.gridSelector.bindHover = function (that, libreMap, map) {
     const listener = e => {
@@ -1375,10 +1463,43 @@ hortis.libreMap.addMarker = function (layer, row) {
     element.addEventListener("click", () => that.recordSelector.select(row));
     layer.rowOfElement.set(element, row);
     const marker = new maplibregl.Marker({element, anchor: "bottom"})
-        .setLngLat(hortis.rowPoint(row)).addTo(map);
+        .setLngLat(hortis.libreMap.fuzzPoint(hortis.rowPoint(row), row, that.markerFuzz)).addTo(map);
     // Once the marker is in the document with its initial opacity, so that it fades in
     window.requestAnimationFrame(() => element.classList.add("imerss-obs-marker-visible"));
     return {marker, element};
+};
+
+/**
+ * Compute a pseudorandom number in [0, 1) from an integer, the same each time for the same integer - the "mulberry32"
+ * generator, taking the integer as its state.
+ * @param {Number} seed - The integer
+ * @return {Number} The number
+ */
+hortis.libreMap.seededRandom = function (seed) {
+    let t = (seed + 0x6D2B79F5) | 0;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/**
+ * Displace an observation's position by a small offset, so that the markers of observations recorded at one point
+ * don't stack upon each other. The offset is drawn from the observation's row index, so that its marker lands in the
+ * same place each time it is drawn.
+ * @param {Number[]} point - The observation's position, as [long, lat]
+ * @param {Object} row - The observation
+ * @param {Number} fuzz - The greatest offset in degrees in either direction
+ * @return {Number[]} The displaced position, as [long, lat]
+ */
+hortis.libreMap.fuzzPoint = function (point, row, fuzz) {
+    let togo = point;
+    const index = row[hortis.qdl.rowIndexSymbol];
+    if (fuzz > 0 && Number.isInteger(index)) {
+        const dLong = (hortis.libreMap.seededRandom(index * 2) * 2 - 1) * fuzz;
+        const dLat = (hortis.libreMap.seededRandom(index * 2 + 1) * 2 - 1) * fuzz;
+        togo = [point[0] + dLong, point[1] + dLat];
+    }
+    return togo;
 };
 
 /** Tooltips shown by tapping, on touch screens **/
