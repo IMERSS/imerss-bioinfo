@@ -264,12 +264,12 @@ QUnit.test("Collector reports and grips", function (assert) {
 QUnit.test("Seed mix evaluator lists apart the plants introduced in the states of the site", function (assert) {
     const pkg = hortis.viz.fromRows({
         obs: [
-            {state: "OR", plantINatId: "103", pollinatorINatId: "12"},
-            {state: "BC", plantINatId: "203", pollinatorINatId: "12"}
+            {stateProvince: "OR", plantINatId: "103", pollinatorINatId: "12"},
+            {stateProvince: "BC", plantINatId: "203", pollinatorINatId: "12"}
         ],
         taxa: [{id: "1"}]
     });
-    const orObs = hortis.selectObs(pkg, [{field: "state", op: "in", value: ["OR"]}]);
+    const orObs = hortis.selectObs(pkg, [{field: "stateProvince", op: "in", value: ["OR"]}]);
     const allObs = hortis.selectObs(pkg, []);
     const plant = (id, name, bees, means) => ({id, label: name, bees: new Set(bees),
         row: {id, rank: "species", iNaturalistTaxonName: name, ...means}});
@@ -285,7 +285,7 @@ QUnit.test("Seed mix evaluator lists apart the plants introduced in the states o
         "With no site, a plant is introduced if it is so in any state of the observations");
     const singleState = hortis.viz.fromRows({obs: [{plantINatId: "103", pollinatorINatId: "12"}], taxa: [{id: "1"}]});
     assert.deepEqual(ids(hortis.seedMix.computeIntroduced(singleState, network, false, null, hortis.selectObs(singleState, []))), [],
-        "A data set not of several states has no plant introduced");
+        "A data set whose observations do not name their state has no plant introduced");
 
     const that = {removed: {}, added: {"303": true}, shortListLength: 60};
     const render = nativeOnly => {
@@ -334,12 +334,12 @@ fluid.def("hortis.tests.nurseryLoader", {
 hortis.tests.nurseryTaxaRows = () => hortis.tests.taxaRows.map(row => row.id === "103" ? {...row, oregonNurseries: "Echo Valley Natives"} : row);
 
 hortis.tests.nurseryRegionRows = () => [
-    {regionField: "state", id: "OR", label: "Oregon", state: "OR"},
-    {regionField: "state", id: "WA", label: "Washington", state: "WA"}
+    {regionField: "stateProvince", id: "OR", label: "Oregon", stateProvince: "OR"},
+    {regionField: "stateProvince", id: "WA", label: "Washington", stateProvince: "WA"}
 ];
 
 hortis.tests.makeNurseryPackage = () => hortis.viz.fromRows({
-    obs: hortis.tests.obsRows.map((row, i) => ({...row, state: i < 3 ? "OR" : "WA"})),
+    obs: hortis.tests.obsRows.map((row, i) => ({...row, project: i < 3 ? "OR" : "WA", stateProvince: i < 3 ? "OR" : "WA"})),
     taxa: hortis.tests.nurseryTaxaRows(),
     regionIndirection: hortis.tests.nurseryRegionRows()
 });
@@ -449,5 +449,99 @@ QUnit.test("The seed mix evaluator draws only on the plants and bees of the ecor
     that.regionFacet.body.regionFilter.filterState = {"county:Linn": true};
     fluid.cell.stabilize();
     assert.deepEqual(candidates(), ["103", "203"], "A county across two ecoregions draws on both");
+    that.destroy();
+});
+
+// A loader of the data set of two states of hortis.tests.nurseryLoader, whose package holds when each project's data
+// was last updated
+fluid.def("hortis.tests.projectsLoader", {
+    $layers: "hortis.tests.nurseryLoader",
+    pkg: "$compute:hortis.tests.makeProjectsPackage()"
+});
+
+hortis.tests.makeProjectsPackage = () => hortis.viz.fromRows({
+    obs: hortis.tests.obsRows.map((row, i) => ({...row, project: i < 3 ? "OR" : "WA", stateProvince: i < 3 ? "OR" : "WA"})),
+    taxa: hortis.tests.nurseryTaxaRows(),
+    regionIndirection: hortis.tests.nurseryRegionRows(),
+    projects: [
+        {project: "OR", updated: "2026-02-09", updatedPrecision: "day"},
+        {project: "WA", updated: "2025-11-01", updatedPrecision: "month"}
+    ]
+});
+
+QUnit.test("Projects having observations shown are credited over the map", function (assert) {
+    const that = hortis.tests.projectsLoader({container: hortis.tests.root()});
+    fluid.cell.stabilize();
+    const credits = qs(".imerss-dataset-credits");
+    const badges = () => qsa(".imerss-dataset-badge", credits).map(badge => badge.textContent.trim());
+    assert.notOk(credits.hidden, "The credits are shown");
+    assert.equal(qs(".imerss-dataset-credits-banner", credits).textContent, "This view shows data from the following projects",
+        "Under their banner");
+    assert.deepEqual(badges(), ["OBA", "WABA"], "Both projects having observations are credited, in the order configured");
+    assert.deepEqual(qsa(".imerss-dataset-name", credits).map(name => name.textContent), ["Oregon Bee Atlas", "Washington Bee Atlas"],
+        "Each by its name");
+
+    that.regionFacet.body.regionFilter.filterState = {"Washington": true};
+    fluid.cell.stabilize();
+    assert.deepEqual(badges(), ["WABA"], "Once the observations are filtered to one project's, only it is credited");
+
+    const tooltip = that.datasetCredits.renderTooltip("WA");
+    assert.ok(tooltip.includes("Click to copy data citation: Author, A., B. Author (2026). Washington Bee Atlas Collection"),
+        "The badge's tooltip offers its citation");
+    assert.ok(tooltip.includes("(Last updated November 2025)"), "and says when its data was last updated, to the month if only that is known");
+    that.destroy();
+});
+
+QUnit.test("A project's badge copies its citation to the clipboard, and acknowledges it", async function (assert) {
+    const copied = [], timers = [];
+    const global = {
+        navigator: {clipboard: {writeText: text => {
+            copied.push(text);
+            return Promise.resolve();
+        }}},
+        setTimeout: fn => timers.push(fn)
+    };
+    const row = {copied: false};
+    await hortis.datasetCredits.copy(row, "Zand, B., L. Best (2026). Native Bee Society of BC Bee Atlas Collection", global);
+    assert.deepEqual(copied, ["Zand, B., L. Best (2026). Native Bee Society of BC Bee Atlas Collection"], "The citation is copied");
+    assert.ok(row.copied, "The copy is acknowledged");
+    timers.forEach(fn => fn());
+    assert.notOk(row.copied, "until a moment later");
+});
+
+QUnit.test("The dates of the projects' data are written in full", function (assert) {
+    const format = hortis.datasetCredits.formatDate;
+    assert.equal(format("2026-05-10", "day"), "May 10th, 2026", "A day");
+    assert.deepEqual(["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-11", "2026-03-12", "2026-03-13", "2026-03-21", "2026-03-22"]
+        .map(date => format(date, "day")),
+    ["March 1st, 2026", "March 2nd, 2026", "March 3rd, 2026", "March 11th, 2026", "March 12th, 2026", "March 13th, 2026",
+        "March 21st, 2026", "March 22nd, 2026"], "Each with its ordinal suffix");
+    assert.equal(format("2025-11-01", "month"), "November 2025", "A month alone");
+});
+
+QUnit.test("The labels of the bipartite network unfold the filter sections of their taxa", function (assert) {
+    const that = hortis.tests.viewsLoader({container: hortis.tests.root()});
+    fluid.cell.stabilize();
+    that.shell.filtersClosed = true;
+    fluid.cell.stabilize();
+    const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    label.textContent = "Plants";
+    hortis.bipartite.makeFacetButton(label, "plants", that.bipartite);
+    assert.equal(label.getAttribute("role"), "button", "The label is a button");
+    assert.equal(label.getAttribute("tabindex"), "0", "which may be focused");
+    assert.notOk(that.plantFacet.open, "The plants' section is closed");
+
+    label.dispatchEvent(new window.Event("click"));
+    assert.ok(that.plantFacet.open, "Clicking the label unfolds the plants' section");
+    assert.notOk(that.shell.filtersClosed, "and opens the filter pane");
+    assert.notOk(that.beeFacet.open, "The bees' section is left closed");
+
+    const bees = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    bees.textContent = "Bees";
+    hortis.bipartite.makeFacetButton(bees, "bees", that.bipartite);
+    const enter = new window.Event("keydown");
+    enter.key = "Enter";
+    bees.dispatchEvent(enter);
+    assert.ok(that.beeFacet.open, "Enter on the label of the bees unfolds theirs");
     that.destroy();
 });

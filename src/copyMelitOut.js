@@ -1,11 +1,11 @@
 /* eslint-env node */
 "use strict";
 
-// Copy the Oregon Bee Atlas plant-pollinator visualisation, ported to Infusion 6, out to the production site
-// melittoflora, a sibling checkout of this one, where it is served from docs as viz.html - see
+// Copy the plant-pollinator visualisation of the Pacific Northwest bee atlases, ported to Infusion 6, out to the
+// production site melittoflora, a sibling checkout of this one, where it is served from docs as viz.html - see
 // https://oregon-bee-project.github.io/melittoflora/viz.html. Run from this checkout with
 //     node src/copyMelitOut.js [--no-verify]
-// The page is written from its source in src/buildSource/indexBeasOBA.html, which is written as served from a docs
+// The page is written from its source in src/buildSource/indexBeasAtlas.html, which is written as served from a docs
 // directory. The files it refers to directly - the stylesheets, images and fonts of the Oregon State University site
 // and its data - are copied beside it, and then Infusion 6's copyOut.js copies into
 // docs/vendor the files of every module it depends upon, from this checkout and from Infusion 6 - installed by npm, or
@@ -39,7 +39,7 @@ const pageFiles = {
     "src/client/img/external-link.svg": "img/external-link.svg",
     "src/client/fonts/OSU/Stratum2WebBold.woff2": "fonts/OSU/Stratum2WebBold.woff2",
     "src/client/fonts/OSU/Stratum2WebLight.woff2": "fonts/OSU/Stratum2WebLight.woff2",
-    "data/b-team/plant-pollinators-OBA-2025.viz": "data/b-team/plant-pollinators-OBA-2025.viz"
+    "data/b-team/plant-pollinators-Atlas.viz": "data/b-team/plant-pollinators-Atlas.viz"
 };
 
 /**
@@ -61,7 +61,7 @@ const copyMelitOut = function () {
     if (!fs.existsSync(melittoflora)) {
         throw new Error("No checkout of melittoflora found at " + melittoflora);
     }
-    fs.copySync(path.join(bagatelle, "src/buildSource/indexBeasOBA.html"), page);
+    fs.copySync(path.join(bagatelle, "src/buildSource/indexBeasAtlas.html"), page);
     console.log("Copied page to " + page);
     Object.entries(pageFiles).forEach(([source, target]) => {
         fs.ensureDirSync(path.dirname(path.join(docs, target)));

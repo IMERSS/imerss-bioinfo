@@ -47,7 +47,7 @@ const $fluidViewBrowserScope = function (fluid) {
         $layers: "fluid.viewComponent",
         documentLocation: fluid.unavailable({cause: "Location of output document not configured", variety: "config"}),
         baseURL: "",
-        container: "$compute:fluid.hostDocumentElement({self}.documentLocation, {self}.baseURL)",
+        targetContainer: "$compute:fluid.hostDocumentElement({self}.documentLocation, {self}.baseURL)",
         $variety: "framework"
     });
 
@@ -236,7 +236,7 @@ const $fluidViewBrowserScope = function (fluid) {
         view: {
             $component: {
                 $layers: "fluid.viewComponent",
-                container: document
+                targetContainer: document
             }
         },
         pressListener: {
@@ -268,8 +268,18 @@ const $fluidViewBrowserScope = function (fluid) {
     };
 
     // Boot the current document into Infusion by acquiring fluid-import, fluid-module nodes and instantiating
-    // components on any fluid-layer nodes
-    fluid.bootDocument(document);
+    // components on any fluid-layer nodes - unless a script of the page, run before Infusion, has set the global
+    // `fluidSuppressBoot`. A page sets it where the document is only a source from which another is made, which is
+    // booted instead - e.g. a social.wiki document opened directly, whose kernel copies the document once it is parsed
+    // into a sandboxed frame and runs the copy there. Infusion would otherwise boot the original first, and the copy
+    // would carry the scripts and markup booting injected - see a-scratch/social.wiki/workplan.md. The global is not
+    // carried into the copy, as an attribute of the document would be:
+    //     <script>if (window.top === window) {window.fluidSuppressBoot = true;}</script>
+    if (window.fluidSuppressBoot) {
+        fluid.log("Not booting the document, since fluidSuppressBoot is set");
+    } else {
+        fluid.bootDocument(document);
+    }
 
 };
 

@@ -177,13 +177,13 @@
             ]
         },
         {
-            "description": "Move on to the Seed mix evaluator, whose site is the region selected",
+            "description": "Move on to the Plant Evaluator, whose site is the region selected",
             "action": {"type": "press", "key": "ArrowRight"},
             "expect": [
                 {
                     "target": {"selector": ".mf-tab[aria-selected=true]"},
                     "focused": true,
-                    "text": {"equals": "Seed mix evaluator"}
+                    "text": {"equals": "Plant Evaluator"}
                 },
                 {
                     "description": "the plants established on the site start ticked",

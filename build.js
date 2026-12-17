@@ -135,15 +135,6 @@ const buildIndex = {
         src: "src/lib/brightsign-keyboard.js",
         dest: "docs/js/brightsign-keyboard.js"
     }, {
-        src: "data/b-team/plant-pollinators-OBA-2025.viz",
-        dest: "docs/data/b-team/plant-pollinators-OBA-2025.viz"
-    }, {
-        src: "data/b-team/plant-pollinators-WaBA-2026.viz",
-        dest: "docs/data/b-team/plant-pollinators-WaBA-2026.viz"
-    }, {
-        src: "data/b-team/plant-pollinators-BCBA.viz",
-        dest: "docs/data/b-team/plant-pollinators-BCBA.viz"
-    }, {
         src: "data/b-team/plant-pollinators-Atlas.viz",
         dest: "docs/data/b-team/plant-pollinators-Atlas.viz"
     }, {
@@ -158,10 +149,10 @@ const buildIndex = {
     }
     ],
     // The pages of the visualisations ported to Infusion 6, copied into docs from src/buildSource with the rest of its
-    // pages - see buildI6. One of them, which loads quickly, is verified as built, by the test of its round trip
-    // between its minimal and hydrated forms - the others are written by the same steps, from the same modules
-    i6Pages: ["indexBeasAtlas.html", "indexBeasBCBA.html", "indexBeasOBA.html", "indexBeasWaBA.html", "indexBlitz.html", "indexDiatoms.html"],
-    i6Verify: ["test/i6/bbeaHydrationRoundTrip.js", "docs", "indexBeasWaBA.html"]
+    // pages - see buildI6. The plant-pollinator atlas is verified as built, by the test of its round trip between its
+    // minimal and hydrated forms - the others are written by the same steps, from the same modules
+    i6Pages: ["indexBeasAtlas.html", "indexBlitz.html", "indexDiatoms.html"],
+    i6Verify: ["test/i6/bbeaHydrationRoundTrip.js", "docs", "indexBeasAtlas.html"]
 };
 
 // These two taken from reknit.js

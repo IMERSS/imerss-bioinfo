@@ -8,12 +8,17 @@
 // "BLM District Boundaries") as a set of unfoldable groups, together with a free text search over region labels.
 // Selections are ORed within a group and ANDed between groups. Rendered as a computed tree whose root delegates its
 // events, as for hortis.checklist.
-// A data set combining the atlases of several states, whose observations name their atlas in the column "state", has
-// rows of the indirection table of regionField "state", one naming each state, whose `id` is its code as held in that
-// column, and every other row bears in its member `state` the code of the state whose regions it is among. Its groups
-// are then nested one level further, beneath a selector for each state, which selects all of that state's records,
-// and a selection of the regions of one state selects records of that state alone. Selections of different states
-// are ORed.
+// A data set combining records from several states and provinces, whose observations name the state in which they
+// lie in the column "stateProvince", has rows of the indirection table of regionField "stateProvince", one naming each
+// state, whose `id` is its code as held in that column, and every other row bears in its member `stateProvince` the
+// code of the state it lies in - a region straddling a border has a row in each state. States are told by where each
+// record lies rather than by the atlas it is drawn from, so that e.g. the Oregon Bee Atlas's records collected in
+// Washington are among Washington's. Its groups are then nested one level further, beneath a selector for each state,
+// which selects all of that state's records, and a selection of the regions of one state selects records of that
+// state alone. Selections of different states are ORed. The states are listed together within one group, "State or
+// Province", beside groups of rows which bear no state, such as those of regionField "project" naming the atlas each
+// record is drawn from, whose selections are ANDed with those of the states - e.g. the Oregon Bee Atlas's records in
+// Washington.
 // A region is selected by its name, as held in the URL - see hortis.groupedRegionFilter.regionKeys - which, unlike
 // its index in the indirection table, is stable as the data set is revised.
 fluid.def("hortis.groupedRegionFilter", {
@@ -79,7 +84,7 @@ hortis.groupedRegionFilter.regionKeys = function (indirectionRows) {
             togo = row.label;
         } else {
             const regionKey = row.regionField + ":" + row.label;
-            togo = row.state && stateLabels[row.state] ? stateLabels[row.state] + ":" + regionKey : regionKey;
+            togo = row.stateProvince && stateLabels[row.stateProvince] ? stateLabels[row.stateProvince] + ":" + regionKey : regionKey;
         }
         return togo;
     });
@@ -96,9 +101,24 @@ hortis.groupedRegionFilter.entries = function (indirectionRows) {
     return indirectionRows.map((row, index) => ({row, index, key: keys[index]}));
 };
 
-// The regionField of the rows of the indirection table naming the states of a data set of several states, and the
-// column of the observations holding the code of each one's state
-hortis.groupedRegionFilter.stateField = "state";
+// The regionField of the rows of the indirection table naming the atlases of a data set of several states, and the
+// column of the observations holding the code of the atlas each is drawn from
+hortis.groupedRegionFilter.stateField = "stateProvince";
+
+// The names under which region fields are shown, where they differ from the fields themselves
+hortis.groupedRegionFilter.fieldLabels = {
+    project: "Project",
+    stateProvince: "State or Province"
+};
+
+/**
+ * The name under which a region field is shown.
+ * @param {String} regionField - The region field
+ * @return {String} Its name as shown
+ */
+hortis.groupedRegionFilter.fieldLabel = function (regionField) {
+    return hortis.groupedRegionFilter.fieldLabels[regionField] || regionField;
+};
 
 /**
  * Arrange some rows of the region indirection table into groups, one for each region field.
@@ -130,7 +150,7 @@ hortis.groupedRegionFilter.groupEntries = function (entries, leadingFields) {
  * Arrange the rows of the region indirection table of a data set of several states into the states, each holding the
  * groups of its own regions - see the comment on hortis.groupedRegionFilter.
  * @param {Object[]} indirectionRows - Rows of the indirection table, each with members `regionField`, `id`, `label`
- * and, for a data set of several states, `state`
+ * and, for a data set of several states, `stateProvince`
  * @param {String[]} leadingFields - Region fields whose groups are to be listed first within each state, in this order
  * @return {Object[]|null} Array of states, in the order of their rows in the table, each with members `row`, `index` and
  * `key`, its row of the table, the index of that row and its name, and `groups`, as computed by
@@ -147,7 +167,7 @@ hortis.groupedRegionFilter.computeStates = function (indirectionRows, leadingFie
             index,
             key,
             groups: hortis.groupedRegionFilter.groupEntries(entries.filter(entry => entry.row.regionField !== stateField
-                && entry.row.state === row.id), leadingFields)
+                && entry.row.stateProvince === row.id), leadingFields)
         }));
     }
     return togo;
@@ -174,7 +194,7 @@ hortis.groupedRegionFilter.predicates = function (indirectionRows, filterState) 
         // A name held in the URL may be of no region of this table, e.g. one since withdrawn from the data set
         if (iRow) {
             const isState = iRow.regionField === stateField;
-            const state = isState ? String(iRow.id) : (iRow.state || "");
+            const state = isState ? String(iRow.id) : (iRow.stateProvince || "");
             if (!byState.has(state)) {
                 byState.set(state, {});
             }
@@ -183,11 +203,15 @@ hortis.groupedRegionFilter.predicates = function (indirectionRows, filterState) 
             }
         }
     });
-    const terms = [...byState.entries()].map(([state, byField]) => [
-        ...(state === "" ? [] : [{field: stateField, op: "in", value: [state]}]),
-        ...Object.entries(byField).map(([regionField, ids]) => ({field: regionField, op: "in", value: ids}))
+    const fieldTerms = byField => Object.entries(byField).map(([regionField, ids]) => ({field: regionField, op: "in", value: ids}));
+    // Selections of rows of no state, e.g. of projects, are required alongside those of the states, which are alternatives
+    const stateless = byState.has("") ? fieldTerms(byState.get("")) : [];
+    const stateTerms = [...byState.entries()].filter(([state]) => state !== "").map(([state, byField]) => [
+        {field: stateField, op: "in", value: [state]},
+        ...fieldTerms(byField)
     ]);
-    return terms.length <= 1 ? (terms[0] || []) : [{any: terms.map(all => ({all}))}];
+    const geographic = stateTerms.length <= 1 ? (stateTerms[0] || []) : [{any: stateTerms.map(all => ({all}))}];
+    return [...stateless, ...geographic];
 };
 
 hortis.groupedRegionFilter.reset = function (that) {
@@ -247,7 +271,7 @@ hortis.groupedRegionFilter.renderGroup = function (group, groupKey, filterState,
             {tag: "svg", attrs: {"class": "imerss-node-chev", width: "12", height: "12", "aria-hidden": "true"}, children: [
                 {tag: "use", attrs: {href: "#imerss-i-chev"}, children: []}
             ]},
-            {tag: "span", attrs: {"class": "imerss-group-name"}, children: [{text: group.regionField}]},
+            {tag: "span", attrs: {"class": "imerss-group-name"}, children: [{text: hortis.groupedRegionFilter.fieldLabel(group.regionField)}]},
             {tag: "span", attrs: stateAttrs, children: [{text: String(selectedCount)}]},
             {tag: "span", attrs: {"class": "imerss-group-count", title: `${group.rows.length} regions of type ${group.regionField}`},
                 children: [{text: String(group.rows.length)}]}
@@ -311,6 +335,44 @@ hortis.groupedRegionFilter.renderState = function (state, filterState, openGroup
 };
 
 /**
+ * Render the group "State or Province", holding the states of a data set of several states, each beneath its own fold.
+ * The group is unfolded until the user folds it, and whilst a search is in progress is hidden if no state matches.
+ * @param {Object[]} states - The states as computed by `hortis.groupedRegionFilter.computeStates`
+ * @param {Object<String, Boolean>} filterState - Hash of the names of selected regions to `true`
+ * @param {Object<String, Boolean>} openGroups - Hash of the keys of unfolded groups and states to `true` - for this
+ * group, of its key to `true` once folded
+ * @param {String[]} words - The words of the search in progress, if any
+ * @return {Object} The tree rendering the group
+ */
+hortis.groupedRegionFilter.renderStates = function (states, filterState, openGroups, words) {
+    const searching = words.length > 0;
+    const groupKey = "stateProvince:folded";
+    const stateNodes = states.map(state => hortis.groupedRegionFilter.renderState(state, filterState, openGroups, words));
+    const anyShown = stateNodes.some(node => node.attrs.hidden === undefined);
+    const open = searching ? anyShown : !openGroups[groupKey];
+    const label = hortis.groupedRegionFilter.fieldLabel(hortis.groupedRegionFilter.stateField);
+    const bodyAttrs = {"class": "imerss-group-body imerss-states-body"};
+    if (!open) {
+        bodyAttrs.hidden = "";
+    }
+    const groupAttrs = {"class": "imerss-group imerss-states", "data-group": groupKey};
+    if (searching && !anyShown) {
+        groupAttrs.hidden = "";
+    }
+    return {tag: "div", attrs: groupAttrs, children: [
+        {tag: "button", attrs: {type: "button", "class": "imerss-group-head", "aria-expanded": String(open), "data-group": groupKey}, children: [
+            {tag: "svg", attrs: {"class": "imerss-node-chev", width: "12", height: "12", "aria-hidden": "true"}, children: [
+                {tag: "use", attrs: {href: "#imerss-i-chev"}, children: []}
+            ]},
+            {tag: "span", attrs: {"class": "imerss-group-name"}, children: [{text: label}]},
+            {tag: "span", attrs: {"class": "imerss-group-count", title: `${states.length} states and provinces`},
+                children: [{text: String(states.length)}]}
+        ]},
+        {tag: "div", attrs: bodyAttrs, children: stateNodes}
+    ]};
+};
+
+/**
  * Render a grouped region filter. Whilst a search is in progress, groups with matches are unfolded and those without
  * are hidden, and within each group only those regions whose labels match all of the words in the search are shown.
  * In a data set of several states, the groups are nested beneath their states, which are unfolded and hidden likewise.
@@ -328,7 +390,13 @@ hortis.groupedRegionFilter.renderTree = function (groups, states, filterState, o
     const words = hortis.queryWords(query);
     let topNodes;
     if (states) {
-        topNodes = states.map(state => hortis.groupedRegionFilter.renderState(state, filterState, openGroups, words));
+        const stateField = hortis.groupedRegionFilter.stateField;
+        const stateless = groups.filter(group => group.regionField !== stateField && group.rows.every(({row}) => !row.stateProvince));
+        topNodes = [
+            ...stateless.map((group, groupIndex) =>
+                hortis.groupedRegionFilter.renderGroup(group, "top:" + groupIndex, filterState, openGroups, words).node),
+            hortis.groupedRegionFilter.renderStates(states, filterState, openGroups, words)
+        ];
     } else {
         topNodes = groups.map((group, groupIndex) =>
             hortis.groupedRegionFilter.renderGroup(group, String(groupIndex), filterState, openGroups, words).node);

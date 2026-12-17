@@ -47,7 +47,7 @@ fluid.def("hortis.libreMap", {
             $layers: "fluid.viewComponent"
         }
     },
-    mapContainer: "{self}.view.renderedContainer",
+    mapContainer: "{self}.view.container",
     // Constructed exactly once - rebuilding the map would lose its camera, sources and controls
     map: {
         $bindable: {
@@ -388,6 +388,111 @@ fluid.def("hortis.libreMap.usEcoL3Tiles", {
         }
     }
 });
+
+/**
+ * @typedef {Object} EcoregionTiles
+ * @property {String} url - The URL of the tiles, with placeholders {z}, {x} and {y} - relative to the page if not
+ * absolute
+ * @property {String} sourceLayer - The layer of the tiles holding the ecoregions
+ * @property {Number} maxzoom - The greatest zoom of the tiles, past which they are over-zoomed
+ * @property {Number[]} bounds - The extent of the tiles, as [west, south, east, north], outside which none is requested
+ * - as recorded in the cache's metadata.json
+ * @property {Number} opacity - The opacity of the ecoregions' fills and outlines
+ * @property {String} outlineColour - The colour of their outlines
+ * @property {Number} outlineWidth - The width of their outlines, in pixels
+ * @property {String} attribution - The attribution of the tiles' sources
+ * @property {Number} sortKey - The sort key of the layers drawing them - see hortis.libreMap.sortLayers
+ */
+
+// The ecoregions drawn beneath the observations from a vector tile cache - the US Level III ecoregions and the
+// ecoprovinces of British Columbia, as built by b-team's tile_scripts/ecoregion_tiles.sh, each of whose features bears
+// its colour in the property `colour`. Drawn at the opacity at which hortis.libreMap.usEcoL3Tiles, the raster cache it
+// replaces, was drawn, in the same colours
+fluid.def("hortis.libreMap.ecoregionTiles", {
+    ecoregionTiles: {
+        url: "https://usda-nifa-b-team.github.io/b-team/tiles/ecoregions_vector/{z}/{x}/{y}.pbf",
+        sourceLayer: "ecoregions",
+        maxzoom: 10,
+        bounds: [-139.063204, 24.543936, -66.949827, 60.001105],
+        opacity: 0.3,
+        outlineColour: "#333333",
+        outlineWidth: 0.75,
+        attribution: "Ecoregions: <a href=\"https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states\">US EPA</a>, " +
+            "<a href=\"https://catalogue.data.gov.bc.ca/dataset/ecoprovinces-ecoregion-ecosystem-classification-of-british-columbia\">BC Ministry of Environment</a>",
+        sortKey: 1
+    },
+    addEcoregionTiles: "$effect:hortis.libreMap.addEcoregionTiles({self}, {self}.readyMap, {self}.ecoregionTiles, {global})"
+});
+
+/**
+ * Add the source and layers drawing the ecoregions from their vector tiles - a fill, and an outline above it.
+ * @param {hortis.libreMap} that - The map component
+ * @param {maplibregl.Map} map - The map, ready
+ * @param {EcoregionTiles} tiles - The configuration of the tiles
+ * @param {Window} global - The window, against whose document a relative URL of the tiles is resolved, since the map
+ * fetches tiles from a worker which does not know the page's URL
+ */
+hortis.libreMap.addEcoregionTiles = function (that, map, tiles, global) {
+    if (!map.getSource("ecoregions")) {
+        // The placeholders survive resolution, encoded - they are restored
+        const url = new URL(tiles.url, global.document.baseURI).href.replace(/%7B/g, "{").replace(/%7D/g, "}");
+        map.addSource("ecoregions", {
+            type: "vector",
+            tiles: [url],
+            maxzoom: tiles.maxzoom,
+            bounds: tiles.bounds,
+            attribution: tiles.attribution
+        });
+        // A tile holding no ecoregion, e.g. one of the open sea within the tiles' bounds, is not written, and is
+        // reported missing by the server - the map, having no listener to its errors, would log each
+        map.on("error", event => hortis.libreMap.reportMapError(event, "ecoregions"));
+        map.addLayer({
+            id: "ecoregions-fill",
+            type: "fill",
+            source: "ecoregions",
+            "source-layer": tiles.sourceLayer,
+            paint: {
+                "fill-color": ["get", "colour"],
+                "fill-opacity": tiles.opacity
+            },
+            metadata: {
+                sortKey: tiles.sortKey
+            }
+        });
+        map.addLayer({
+            id: "ecoregions-outline",
+            type: "line",
+            source: "ecoregions",
+            "source-layer": tiles.sourceLayer,
+            paint: {
+                "line-color": tiles.outlineColour,
+                "line-width": tiles.outlineWidth,
+                "line-opacity": tiles.opacity
+            },
+            metadata: {
+                sortKey: tiles.sortKey + 0.5
+            }
+        });
+    }
+    that.sortLayers(map);
+};
+
+/**
+ * Report an error of a map, as the map does when nothing listens to its errors, unless it is that of a missing tile
+ * of a source whose cache writes no tiles which would be empty.
+ * @param {Object} event - The map's error event, with members `error` and, for an error loading a source's tile,
+ * `sourceId`
+ * @param {String} sparseSource - The id of the source whose missing tiles are not errors
+ */
+hortis.libreMap.reportMapError = function (event, sparseSource) {
+    // A missing tile's error bears its status, or, as relayed from the worker fetching it, names it in its message alone -
+    // "Not Found (404)", or " (404)" over HTTP/2, which bears no status text
+    const error = event.error;
+    const missingTile = event.sourceId === sparseSource && (error?.status === 404 || /\(404\)/.test(error?.message || ""));
+    if (!missingTile) {
+        console.error(event.error);
+    }
+};
 
 /** Geometry **/
 

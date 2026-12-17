@@ -13,9 +13,6 @@ builds them into `docs/`. Infusion 6 is vendored into `docs/vendor/infusion-6`.
 | Page                   | Layer / loader                                  | Data                                                   |
 |------------------------|-------------------------------------------------|--------------------------------------------------------|
 | `indexBeasAtlas.html`  | `hortis.beaVizLoader` + `hortis.oregonNursery`  | `data/b-team/plant-pollinators-Atlas.viz` - OR, WA, ID and BC combined, with grouped region filters |
-| `indexBeasBCBA.html`   | `hortis.beaVizLoader`                           | `data/b-team/plant-pollinators-BCBA.viz`               |
-| `indexBeasOBA.html`    | `hortis.beaVizLoader`                           | `data/b-team/plant-pollinators-OBA-2025.viz`           |
-| `indexBeasWaBA.html`   | `hortis.beaVizLoader`                           | `data/b-team/plant-pollinators-WaBA-2026.viz`          |
 | `indexBlitz.html`      | `hortis.blitzVizLoader`                         | Galiano 2023 BioBlitz vascular plants                  |
 | `indexDiatoms.html`    | `hortis.standardVizLoader`                      | Salish Sea marine diatoms (Data Paper II)              |
 

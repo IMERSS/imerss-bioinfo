@@ -72,7 +72,7 @@ fluid.def("hortis.dualRangeInput", {
     // The widget arranging the two inputs, constructed once the markup is rendered
     control: {
         $bindable: {
-            bind: "hortis.dualRangeInput.makeControl({self}, {self}.view.renderedContainer, {self}.splitThumbs)",
+            bind: "hortis.dualRangeInput.makeControl({self}, {self}.view.container, {self}.splitThumbs)",
             unbind: "hortis.dualRangeInput.destroyControl({boundValue})",
             onceOnly: true
         }

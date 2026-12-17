@@ -26,7 +26,7 @@ fluid.def("hortis.beeAbundance", {
     pkg: "{vizLoader}.pkg",
     selection: "{vizLoader}.finalFilteredObs",
     rowById: "{vizLoader}.taxa.rowById",
-    charts: "$compute:hortis.querySelectorIn({self}.view.renderedContainer, .mf-charts)",
+    charts: "$compute:hortis.querySelectorIn({self}.view.container, .mf-charts)",
     // Zero until the charts are first laid out, which they are only once the view's tab is selected
     width: {
         $bindable: {
@@ -47,7 +47,7 @@ fluid.def("hortis.beeAbundance", {
             markup: "$compute:hortis.beeAbundance.chartsMarkup({beeAbundance}, {beeAbundance}.active, {beeAbundance}.width, {beeAbundance}.abundance)"
         }
     },
-    download: "$method:hortis.beeAbundance.download({self}.view.renderedContainer)"
+    download: "$method:hortis.beeAbundance.download({self}.view.container)"
 });
 
 /**

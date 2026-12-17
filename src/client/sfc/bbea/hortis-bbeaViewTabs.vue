@@ -76,7 +76,7 @@ hortis.bbeaViewTabs.keyDown = function (event, that) {
             <button class="mf-tab" @class="mf-tab-on:@{tabOn.abund}" type="button" role="tab" aria-selected="@{tabOn.abund}"
                 tabindex="@{tabIndex.abund}" data-tab="abund" @onclick="{self}.selectedTab = abund">Bee abundance</button>
             <button class="mf-tab" @class="mf-tab-on:@{tabOn.seed}" type="button" role="tab" aria-selected="@{tabOn.seed}"
-                tabindex="@{tabIndex.seed}" data-tab="seed" @onclick="{self}.selectedTab = seed">Seed mix evaluator</button>
+                tabindex="@{tabIndex.seed}" data-tab="seed" @onclick="{self}.selectedTab = seed">Plant Evaluator</button>
         </div>
         <button class="mf-iconbtn imerss-view-download" type="button" title="@{downloadTitle}" aria-label="@{downloadTitle}"
             @onclick="{self}.download()">

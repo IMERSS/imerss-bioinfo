@@ -16,6 +16,7 @@
 <fluid-import src="../core/hortis-taxonListView.vue"></fluid-import>
 <fluid-import src="hortis-beeAbundance.vue"></fluid-import>
 <fluid-import src="hortis-seedMix.vue"></fluid-import>
+<fluid-import src="hortis-datasetCredits.vue"></fluid-import>
 
 <script src="%papaparse/papaparse.min.js" data-fl-scope="global"></script>
 <script src="%pako/dist/pako_inflate.min.js" data-fl-scope="global"></script>
@@ -42,7 +43,7 @@
 // The plant-pollinator (BBEA) visualisation. Its template is the whole of the visualisation's markup, into which each
 // of its filters, checklists, map and views is rendered at its @id. A page hosts it on an element bearing
 // fluid-layers="hortis.beaVizLoader" together with a layer of its own configuring its data files - see
-// indexBeasBCBA.html
+// indexBeasAtlas.html
 fluid.def("hortis.beaVizLoader", {
     $layers: ["hortis.icons", "hortis.vizLoader"],
     // The columnar data package, holding the tables obs, taxa and regionIndirection - by default the placeholder
@@ -143,6 +144,37 @@ fluid.def("hortis.beaVizLoader", {
     map: {
         $component: {
             $layers: "hortis.bbeaLibreMap"
+        }
+    },
+    // The projects whose data sets make up the visualisation, keyed by the value of the field of the observations
+    // naming the project each is drawn from - see hortis.datasetCredits. Their citations other than BCBA's are
+    // placeholders, to be replaced by those the projects supply
+    datasets: {
+        OR: {
+            code: "OBA",
+            name: "Oregon Bee Atlas",
+            citation: "Author, A., B. Author (2026). Oregon Bee Atlas Collection (Accessed via the Ecdysis Portal, ecdysis.org https://ecdysis.org/index.php)"
+        },
+        BC: {
+            code: "BCBA",
+            name: "Native Bee Society of BC Bee Atlas",
+            citation: "Zand, B., L. Best (2026). Native Bee Society of BC Bee Atlas Collection (Accessed via the Ecdysis Portal, ecdysis.org https://ecdysis.org/index.php)"
+        },
+        ID: {
+            code: "IDBA",
+            name: "Idaho Bee Atlas",
+            citation: "Author, A., B. Author (2026). Idaho Bee Atlas Collection (Accessed via the Ecdysis Portal, ecdysis.org https://ecdysis.org/index.php)"
+        },
+        WA: {
+            code: "WABA",
+            name: "Washington Bee Atlas",
+            citation: "Author, A., B. Author (2026). Washington Bee Atlas Collection (Accessed via the Ecdysis Portal, ecdysis.org https://ecdysis.org/index.php)"
+        }
+    },
+    datasetCredits: {
+        $component: {
+            $layers: "hortis.datasetCredits",
+            datasets: "{vizLoader}.datasets"
         }
     },
     taxaFromObs: "$compute:hortis.twoTaxaFromObs({self}.pkg, {self}.filteredObs, {self}.taxa.rowById)",
@@ -367,6 +399,7 @@ hortis.beaVizLoader.loaded = () => true;
                     </div>
                     <div class="imerss-mount mf-mount-map imerss-map-holder">
                         <div class="imerss-map" @id="map"></div>
+                        <div @id="datasetCredits"></div>
                     </div>
                     <div class="imerss-mobile-warning">
                         This visualisation is best viewed on a desktop browser. Whilst basic mapping and filtering is available in this view,

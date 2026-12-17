@@ -18,7 +18,7 @@
 // The map of the BBEA visualisation, gridding the observations surviving the filters and selections. It renders into
 // the markup its parent's template places at its @id
 fluid.def("hortis.bbeaLibreMap", {
-    $layers: ["hortis.libreMap.withTiles", "hortis.libreMap.streetmapTiles", "hortis.libreMap.usEcoL3Tiles", "hortis.libreMap.withPolygonDraw",
+    $layers: ["hortis.libreMap.withTiles", "hortis.libreMap.streetmapTiles", "hortis.libreMap.ecoregionTiles", "hortis.libreMap.withPolygonDraw",
         "hortis.libreObsMap"],
     gridResolution: 6000,
     gridSelector: {

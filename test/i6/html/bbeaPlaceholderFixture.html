@@ -9,7 +9,7 @@
         <!-- A fixture for test/i6/bbeaHydrationRoundTrip.js - the plant-pollinator visualisation as it is, so that it is
              rendered from the placeholder its layer declares, of 8 observations of the Washington Bee Atlas, both
              when hydrated and in the browser - see FLUID-7032. Served from the root of this checkout, as are the pages
-             it imitates, e.g. indexBeasWaBA.html -->
+             it imitates, e.g. indexBeasAtlas.html -->
 
         <script src="../../../node_modules/infusion-6/src/framework/core/js/FluidBoot.js"></script>
         <fluid-module id="imerss-bioinfo" src="../../../" modules="fluid-modules.json"></fluid-module>
@@ -20,6 +20,15 @@
             fluid.def("hortis.bbea.placeholderFixture", {
                 $layers: "hortis.beaVizLoader",
                 stateCode: "WA",
+                // The ecoregion tiles are published from b-team at GitHub Pages - the fixtures do not fetch them, but ask
+                // for them where none are, as a 404 which the map passes over in silence
+                map: {
+                    $component: {
+                        ecoregionTiles: {
+                            url: "../../../data/tiles/ecoregions_vector/{z}/{x}/{y}.pbf"
+                        }
+                    }
+                },
                 softwareVersion: "Test fixture",
                 datasetVersion: "Placeholder data"
             });

@@ -54,7 +54,7 @@ fluid.def("hortis.dataTable", {
     },
     tracker: {
         $bindable: {
-            bind: "hortis.dataTable.track({self}, {self}.view.renderedContainer, {global}.window)",
+            bind: "hortis.dataTable.track({self}, {self}.view.container, {global}.window)",
             unbind: "hortis.dataTable.untrack({boundValue})"
         }
     }

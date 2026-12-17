@@ -545,9 +545,10 @@ body {
 /* Phenology and elevation filters */
 .imerss-facet .imerss-phenology-months .imerss-filter-body {
     display: grid;
+    /* The months run down the first column, January to June, then down the second */
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: none;
-    grid-auto-flow: row;
+    grid-template-rows: repeat(6, auto);
+    grid-auto-flow: column;
     gap: 2px 12px;
 }
 
@@ -1041,6 +1042,16 @@ label.imerss-taxon { cursor: pointer; }
     font-weight: 500;
 }
 
+/* The labels "Bees" and "Plants" unfold the filter sections of their taxa */
+.bipartite-label-button {
+    cursor: pointer;
+    fill: var(--mf-link);
+}
+
+.bipartite-label-button:hover {
+    text-decoration: underline;
+}
+
 /* Bee loading indicator adapted from https://codepen.io/Huyyy/pen/mdymXBr */
 
 .loading-message {
@@ -1238,4 +1249,86 @@ label.imerss-taxon { cursor: pointer; }
     100% {
         left: -95px;
     }
+}
+
+/* Credits for the projects whose data is shown, laid over the bottom left corner of the map */
+.imerss-dataset-credits {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 2;
+    max-width: calc(100% - 16px);
+    padding: 6px 8px;
+    background: var(--mf-panel);
+    border: 1px solid var(--mf-rule);
+    border-radius: var(--mf-radius);
+    box-shadow: var(--mf-shadow);
+    font-size: 12px;
+    color: var(--mf-ink);
+}
+
+.imerss-dataset-credits[hidden] {
+    display: none;
+}
+
+.imerss-dataset-credits-banner {
+    font-weight: 600;
+    color: var(--mf-ink-2);
+    margin-bottom: 4px;
+}
+
+.imerss-dataset-credits-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.imerss-dataset {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Each project's badge is its logo, from the site of the project */
+.imerss-dataset-badge {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent center / contain no-repeat;
+    cursor: copy;
+}
+
+.imerss-dataset-badge:focus-visible {
+    outline: 2px solid var(--mf-accent-ink);
+    outline-offset: 1px;
+}
+
+.imerss-dataset-logo-OBA { background-image: url("../img/bbea/OBA-logo.png"); }
+.imerss-dataset-logo-WABA { background-image: url("../img/bbea/WABA-logo.png"); }
+.imerss-dataset-logo-IDBA { background-image: url("../img/bbea/IDBA-logo.png"); }
+.imerss-dataset-logo-BCBA { background-image: url("../img/bbea/BCBA-logo.png"); }
+
+/* The project's code, read by screen readers but not shown */
+.imerss-dataset-code {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.imerss-dataset-copied {
+    color: var(--mf-accent-ink);
+    font-style: italic;
+}
+
+.imerss-dataset-tooltip {
+    max-width: 360px;
 }

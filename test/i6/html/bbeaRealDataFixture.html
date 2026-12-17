@@ -8,7 +8,7 @@
 
         <!-- A fixture of the plant-pollinator visualisation configured with the real data of the Washington Bee Atlas, as
              a runnable application is. Served from the root of this checkout, as are the pages it imitates, e.g.
-             indexBeasWaBA.html -->
+             indexBeasAtlas.html -->
 
         <script src="../../../node_modules/infusion-6/src/framework/core/js/FluidBoot.js"></script>
         <fluid-module id="imerss-bioinfo" src="../../../" modules="fluid-modules.json"></fluid-module>
@@ -20,6 +20,15 @@
                 $layers: "hortis.beaVizLoader",
                 vizFile: "../../../data/b-team/plant-pollinators-WaBA-2026.viz",
                 stateCode: "WA",
+                // The ecoregion tiles are published from b-team at GitHub Pages - the fixtures do not fetch them, but ask
+                // for them where none are, as a 404 which the map passes over in silence
+                map: {
+                    $component: {
+                        ecoregionTiles: {
+                            url: "../../../data/tiles/ecoregions_vector/{z}/{x}/{y}.pbf"
+                        }
+                    }
+                },
                 softwareVersion: "Test fixture",
                 datasetVersion: "Real data"
             });

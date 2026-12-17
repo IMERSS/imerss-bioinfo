@@ -32,10 +32,10 @@ fluid.def("hortis.drawInteractions", {
         }
     },
     // Only the canvas is drawn imperatively - the labels and count bars are rendered as part of the view's tree
-    drawCanvas: "$effect:hortis.drawInteractions.drawCanvas({self}, {self}.view.renderedContainer, {self}.layout, {self}.memoStops)",
+    drawCanvas: "$effect:hortis.drawInteractions.drawCanvas({self}, {self}.view.container, {self}.layout, {self}.memoStops)",
     domBinding: {
         $bindable: {
-            bind: "hortis.drawInteractions.bindEvents({self}, {self}.view.renderedContainer)",
+            bind: "hortis.drawInteractions.bindEvents({self}, {self}.view.container)",
             unbind: "hortis.unbindDomListeners({boundValue})"
         }
     },

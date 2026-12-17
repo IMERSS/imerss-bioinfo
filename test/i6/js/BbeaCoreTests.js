@@ -575,12 +575,13 @@ QUnit.test("Taxa are named by their authoritative names, or by iNaturalist names
 
 QUnit.test("The region filter of a data set of several states nests each state's regions beneath it", function (assert) {
     const rows = [
-        {regionField: "state", id: "OR", label: "Oregon", state: "OR"},
-        {regionField: "state", id: "BC", label: "British Columbia", state: "BC"},
-        {regionField: "USA Counties", id: "1", label: "Benton County", state: "OR"},
-        {regionField: "USA Counties", id: "2", label: "Baker County", state: "OR"},
-        {regionField: "US Ecoregions Level III", id: "1", label: "1. Coast Range", state: "OR"},
-        {regionField: "BC Ecoprovinces", id: "1", label: "COM - Coast and Mountains", state: "BC"}
+        {regionField: "stateProvince", id: "OR", label: "Oregon", stateProvince: "OR"},
+        {regionField: "stateProvince", id: "BC", label: "British Columbia", stateProvince: "BC"},
+        {regionField: "USA Counties", id: "1", label: "Benton County", stateProvince: "OR"},
+        {regionField: "USA Counties", id: "2", label: "Baker County", stateProvince: "OR"},
+        {regionField: "US Ecoregions Level III", id: "1", label: "1. Coast Range", stateProvince: "OR"},
+        {regionField: "BC Ecoprovinces", id: "1", label: "COM - Coast and Mountains", stateProvince: "BC"},
+        {regionField: "project", id: "OR", label: "Oregon Bee Atlas", stateProvince: ""}
     ];
     const states = hortis.groupedRegionFilter.computeStates(rows, ["US Ecoregions Level III", "BC Ecoprovinces"]);
     assert.deepEqual(states.map(state => state.row.label), ["Oregon", "British Columbia"], "One entry for each state, in order");
@@ -589,35 +590,50 @@ QUnit.test("The region filter of a data set of several states nests each state's
     assert.deepEqual(states[0].groups[1].rows.map(({key}) => key), ["Oregon:USA Counties:Baker County", "Oregon:USA Counties:Benton County"],
         "Its counties are sorted by label, each named by its state, region field and label");
     assert.deepEqual(states[1].groups.map(group => group.regionField), ["BC Ecoprovinces"], "British Columbia holds no US regions");
-    assert.equal(hortis.groupedRegionFilter.computeStates(rows.slice(2).map(row => fluid.censorKeys(row, ["state"])), []), null,
+    assert.equal(hortis.groupedRegionFilter.computeStates(rows.slice(2).map(row => fluid.censorKeys(row, ["stateProvince"])), []), null,
         "A table without rows of states is not nested");
 
     const predicates = state => hortis.groupedRegionFilter.predicates(rows, state);
     assert.deepEqual(predicates({}), [], "Nothing selected filters nothing");
-    assert.deepEqual(predicates({"Oregon": true}), [{field: "state", op: "in", value: ["OR"]}], "Selecting a state selects its records");
+    assert.deepEqual(predicates({"Oregon": true}), [{field: "stateProvince", op: "in", value: ["OR"]}], "Selecting a state selects its records");
     assert.deepEqual(predicates({"Oregon:USA Counties:Benton County": true, "Oregon:US Ecoregions Level III:1. Coast Range": true}), [
-        {field: "state", op: "in", value: ["OR"]},
+        {field: "stateProvince", op: "in", value: ["OR"]},
         {field: "USA Counties", op: "in", value: ["1"]},
         {field: "US Ecoregions Level III", op: "in", value: ["1"]}
     ], "Regions of one state select records of that state alone, ANDed between their fields");
     assert.deepEqual(predicates({"British Columbia": true, "Oregon:USA Counties:Benton County": true}), [{any: [
-        {all: [{field: "state", op: "in", value: ["BC"]}]},
-        {all: [{field: "state", op: "in", value: ["OR"]}, {field: "USA Counties", op: "in", value: ["1"]}]}
+        {all: [{field: "stateProvince", op: "in", value: ["BC"]}]},
+        {all: [{field: "stateProvince", op: "in", value: ["OR"]}, {field: "USA Counties", op: "in", value: ["1"]}]}
     ]}], "Selections of different states are alternatives");
     assert.deepEqual(predicates({"Oregon:USA Counties:Lane County": true}), [], "A name of no region of the table, e.g. from a stale URL, is ignored");
+    assert.deepEqual(predicates({"project:Oregon Bee Atlas": true}), [{field: "project", op: "in", value: ["OR"]}],
+        "Selecting a project selects its records, wherever they lie");
+    assert.deepEqual(predicates({"project:Oregon Bee Atlas": true, "Oregon": true, "British Columbia": true}), [
+        {field: "project", op: "in", value: ["OR"]},
+        {any: [{all: [{field: "stateProvince", op: "in", value: ["OR"]}]}, {all: [{field: "stateProvince", op: "in", value: ["BC"]}]}]}
+    ], "A project is required alongside the states, which are alternatives");
 
-    const tree = hortis.groupedRegionFilter.renderTree([], states, {"Oregon:USA Counties:Benton County": true}, {}, "", "Region", "control");
-    const groupsNode = tree.children[0].children[2];
-    const stateNodes = groupsNode.children;
-    assert.deepEqual(stateNodes.map(node => node.attrs["data-state"]), ["OR", "BC"], "Each state is rendered at the top level");
+    const groups = hortis.groupedRegionFilter.computeGroups(rows, []);
+    const render = (filterState, openGroups, query) => hortis.groupedRegionFilter.renderTree(groups, states, filterState, openGroups, query, "Region", "control");
+    // The states, as rendered within the group "State or Province"
+    const statesOf = tree => tree.children[0].children[2].children[1].children[1].children;
+    const tree = render({"Oregon:USA Counties:Benton County": true}, {}, "");
+    const topNodes = tree.children[0].children[2].children;
+    assert.deepEqual(topNodes.map(node => node.children[0].children[1].children[0].text), ["Project", "State or Province"],
+        "Projects and the states are rendered at the top level, under the names of their fields");
+    assert.equal(topNodes[1].children[1].attrs.hidden, undefined, "The states are unfolded until the user folds them");
+    assert.equal(render({}, {"stateProvince:folded": true}, "").children[0].children[2].children[1].children[1].attrs.hidden, "",
+        "and folded once the user folds them");
+    const stateNodes = statesOf(tree);
+    assert.deepEqual(stateNodes.map(node => node.attrs["data-state"]), ["OR", "BC"], "Each state is rendered within the states");
     const head = stateNodes[0].children[0];
     assert.equal(head.children[0].attrs["data-region-key"], "Oregon", "A state's checkbox selects the state by its name");
     assert.equal(head.children[1].children[2].children[0].text, "1", "A state counts its selected regions");
     assert.equal(stateNodes[0].children[1].children.length, 2, "A state's body holds the groups of its regions");
 
-    const searched = hortis.groupedRegionFilter.renderTree([], states, {}, {}, "coast", "Region", "control").children[0].children[2].children;
+    const searched = statesOf(render({}, {}, "coast"));
     assert.deepEqual(searched.map(node => node.attrs.hidden === undefined), [true, true], "A search shows each state with a matching region");
-    const bakerSearch = hortis.groupedRegionFilter.renderTree([], states, {}, {}, "baker", "Region", "control").children[0].children[2].children;
+    const bakerSearch = statesOf(render({}, {}, "baker"));
     assert.deepEqual(bakerSearch.map(node => node.attrs.hidden === undefined), [true, false], "and hides each state without one");
 });
 
@@ -650,14 +666,14 @@ QUnit.test("The ecoregions touched by a polygon drawn on the map are found in a 
 QUnit.test("The ecoregions of a site are found from the predicates of the filters selecting it", function (assert) {
     const tiling = hortis.tests.ecoregionTiling();
     const indirectionRows = [
-        {regionField: "state", id: "OR", label: "Oregon", state: "OR", ecoregions: ""},
-        {regionField: "state", id: "WA", label: "Washington", state: "WA", ecoregions: ""},
-        {regionField: "county", id: 1, label: "Benton", state: "OR", ecoregions: "West"},
-        {regionField: "county", id: 2, label: "Linn", state: "OR", ecoregions: "West|East"},
-        {regionField: "county", id: 3, label: "Benton", state: "WA", ecoregions: "East"},
-        {regionField: "ecoregion", id: 4, label: "West", state: "OR", ecoregions: "West"},
-        {regionField: "ecoregion", id: 5, label: "East", state: "OR", ecoregions: "East"},
-        {regionField: "ecoregion", id: 6, label: "East", state: "WA", ecoregions: "East"}
+        {regionField: "stateProvince", id: "OR", label: "Oregon", stateProvince: "OR", ecoregions: ""},
+        {regionField: "stateProvince", id: "WA", label: "Washington", stateProvince: "WA", ecoregions: ""},
+        {regionField: "county", id: 1, label: "Benton", stateProvince: "OR", ecoregions: "West"},
+        {regionField: "county", id: 2, label: "Linn", stateProvince: "OR", ecoregions: "West|East"},
+        {regionField: "county", id: 3, label: "Benton", stateProvince: "WA", ecoregions: "East"},
+        {regionField: "ecoregion", id: 4, label: "West", stateProvince: "OR", ecoregions: "West"},
+        {regionField: "ecoregion", id: 5, label: "East", stateProvince: "OR", ecoregions: "East"},
+        {regionField: "ecoregion", id: 6, label: "East", stateProvince: "WA", ecoregions: "East"}
     ];
     const regionEcoregions = hortis.ecoregions.regionEcoregions(indirectionRows);
     const of = filterState => {

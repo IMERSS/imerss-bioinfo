@@ -111,13 +111,16 @@ fluid.def("hortis.tests.hashReader", {
     $layers: "fluid.component",
     selectedPane: "{hashManager}.hash.pane",
     region: "{hashManager}.hash.region",
-    paneRenders: [],
     // Records each pane for which the component computes, as a rendering of the pane would
-    recordPane: "$effect:hortis.tests.recordPane({self}, {self}.selectedPane)"
+    recordPane: "$effect:hortis.tests.recordPane({self}.selectedPane)"
 });
 
-hortis.tests.recordPane = function (that, selectedPane) {
-    that.paneRenders.push(selectedPane);
+// Each pane for which a hashReader has computed - kept outside the component, since an effect writing to a member which
+// it reads would make itself stale and run again
+hortis.tests.paneRenders = [];
+
+hortis.tests.recordPane = function (selectedPane) {
+    hortis.tests.paneRenders.push(selectedPane);
 };
 
 QUnit.test("Members referring to the URL's hash", function (assert) {
@@ -127,10 +130,11 @@ QUnit.test("Members referring to the URL's hash", function (assert) {
     fluid.cell.stabilize();
     const manager = hortis.tests.hashManager();
     fluid.cell.stabilize();
+    hortis.tests.paneRenders = [];
     const that = hortis.tests.hashReader();
     fluid.cell.stabilize();
     assert.equal(that.selectedPane, "History", "Member begins with the URL's value");
-    assert.deepEqual([...that.paneRenders], ["History"], "Member was only ever computed from the URL");
+    assert.deepEqual(hortis.tests.paneRenders, ["History"], "Member was only ever computed from the URL");
     assert.equal(that.region, undefined, "Member absent from the URL is undefined");
 
     that.selectedPane = "Status";

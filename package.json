@@ -13,7 +13,7 @@
     "main": "index.js",
     "dependencies": {
         "infusion": "4.6.0",
-        "infusion-6": "6.7.3",
+        "infusion-6": "https://github.com/fluid-project/infusion-6/releases/download/6.12.0/infusion-6-6.12.0.tgz",
         "papaparse": "5.4.1",
         "pretty-checkbox": "3.0",
         "d3": "5.9.2",

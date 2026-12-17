@@ -23,13 +23,15 @@ fluid.def("hortis.bipartite", {
     plantIdToEntry: "{vizLoader}.plantFacet.body.plantChecklist.idToEntry",
     width: {
         $bindable: {
-            bind: "hortis.widthCell({self}.view.renderedContainer, {global})",
+            bind: "hortis.widthCell({self}.view.container, {global})",
             unbind: "hortis.unobserveWidth({boundValue})"
         }
     },
-    render: `$effect:hortis.bipartite.render({self}.view.renderedContainer, {self}.active, {self}.width, {self}.bipartiteRows, {self}.beeSelection,
-        {self}.beeIdToEntry, {self}.plantSelection, {self}.plantIdToEntry)`,
-    download: "$method:hortis.bipartite.downloadFrom({self}.view.renderedContainer)"
+    render: `$effect:hortis.bipartite.render({self}, {self}.view.container, {self}.active, {self}.width, {self}.bipartiteRows,
+        {self}.beeSelection, {self}.beeIdToEntry, {self}.plantSelection, {self}.plantIdToEntry)`,
+    // Unfold the filter section of the bees or the plants in the filter pane - see hortis.bipartite.openFacet
+    openFacet: "$method:hortis.bipartite.openFacet({vizLoader}, {0})",
+    download: "$method:hortis.bipartite.downloadFrom({self}.view.container)"
 });
 
 // This gets injected into a rendered bipartite diagram - keep in step with imerss-bbea-i6.css etc.
@@ -62,7 +64,46 @@ hortis.bipartite.download = async function (svgNode) {
     hortis.triggerDownload(blob, "image/png", "bipartite.png");
 };
 
-hortis.bipartite.render = function (container, active, containerWidth, bipartiteRows, beeSelection, beeIdToEntry, plantSelection, plantIdToEntry) {
+/**
+ * Unfold the section of the filter pane holding the checklist of the bees or the plants, opening the pane if it is
+ * closed, and bring it into view.
+ * @param {hortis.beaVizLoader} vizLoader - The visualisation
+ * @param {String} facet - The section to unfold - "bees" or "plants"
+ */
+hortis.bipartite.openFacet = function (vizLoader, facet) {
+    vizLoader.shell.filtersClosed = false;
+    const section = facet === "bees" ? vizLoader.beeFacet : vizLoader.plantFacet;
+    section.open = true;
+    fluid.cell.stabilize();
+    const element = document.querySelector(`.imerss-facet[data-facet="${facet}"]`);
+    // Not every document scrolls, e.g. that in which a page is rendered under node
+    if (element && element.scrollIntoView) {
+        element.scrollIntoView({block: "nearest"});
+    }
+};
+
+/**
+ * Make one of the labels heading the bipartite network, "Bees" or "Plants", a button unfolding the filter section of
+ * its taxa - see hortis.bipartite.openFacet. The label is drawn afresh with each rendering of the network.
+ * @param {Element} label - The SVG text of the label
+ * @param {String} facet - The filter section it unfolds - "bees" or "plants"
+ * @param {hortis.bipartite} that - The bipartite network
+ */
+hortis.bipartite.makeFacetButton = function (label, facet, that) {
+    label.classList.add("bipartite-label-button");
+    label.setAttribute("role", "button");
+    label.setAttribute("tabindex", "0");
+    label.setAttribute("aria-label", `${label.textContent} - show the ${facet === "bees" ? "bee" : "plant"} filter`);
+    label.addEventListener("click", () => that.openFacet(facet));
+    label.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            that.openFacet(facet);
+        }
+    });
+};
+
+hortis.bipartite.render = function (that, container, active, containerWidth, bipartiteRows, beeSelection, beeIdToEntry, plantSelection, plantIdToEntry) {
     const svgNode = container.querySelector("svg");
     if (active && typeof(d3) !== "undefined" && typeof(imerss) !== "undefined") {
         const svg = d3.select(svgNode);
@@ -80,8 +121,11 @@ hortis.bipartite.render = function (container, active, containerWidth, bipartite
             return `${d.key}: ${d.value} observation${d.value === 1 ? "" : "s"} on the ${partner} shown`;
         });
         svg.selectAll(".bipartite-label").each(function () {
-            const noun = this.textContent === "Bees" ? "Bee" : "Plant";
-            d3.select(this).append("title").text(`${noun} taxa, each bar's height proportional to its number of observations`);
+            const isBees = this.textContent === "Bees";
+            const noun = isBees ? "Bee" : "Plant";
+            hortis.bipartite.makeFacetButton(this, isBees ? "bees" : "plants", that);
+            d3.select(this).append("title").text(`${noun} taxa, each bar's height proportional to its number of observations - ` +
+                `click to filter by ${noun.toLowerCase()}s`);
         });
         svgNode.setAttribute("height", renderedHeight);
         svgNode.setAttribute("width", renderedWidth);

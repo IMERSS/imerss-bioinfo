@@ -688,8 +688,8 @@ const $fluidILScope = function (fluid) {
      * recent activation of its template omitted because they had been removed, written alongside `templateJointNames`, so
      * that the next activation inserts afresh the element of any which has returned
      *
-     * Members written by the editor, in src/framework/edit:
-     * @property {Object<String, Boolean>} [renderPass] - For the editor's substrate tree, the paths of the components already
+     * Members written by a tool inspecting the substrate, e.g. the in-browser editor:
+     * @property {Object<String, Boolean>} [renderPass] - For a tool's tree of the substrate, the paths of the components already
      * visited in its current rendering, reset by `fluid.substrateTree.rootEntries` and written by
      * `fluid.substrateTree.componentToEntry`, so that a circular path to a component is detected rather than followed
      */
@@ -1183,7 +1183,9 @@ const $fluidILScope = function (fluid) {
                 break;
             }
             const seg = segs[j];
-            if (!(seg in move) && move[$m]) {
+            // A member missing from a component, whose $m is its shadow - not a key absent from material merged from
+            // several layers, which carries a record of its own at $m, and reads as undefined as any plain object would
+            if (!(seg in move) && fluid.isShadow(move[$m])) {
                 move = fluid.missingMemberUnavailable(move[$m], segs, j);
                 break;
             }
@@ -1283,25 +1285,38 @@ const $fluidILScope = function (fluid) {
     };
 
     /**
-     * Replace any proxies onto mat-forming material held as the direct members of a fresh array or object which is
-     * about to be written into a component with the plain values which they front, so that the proxies themselves are
-     * not written into the component's live layer. Such values are assembled by spreading proxied material, e.g.
-     * `[...that.list, item]`, and a proxy written back beneath the site it fronts would refer to itself. No deeper
-     * traversal is made, since the value may hold arbitrary material which the framework should not traverse, and a
-     * value which is itself a proxy is written as it is.
+     * Replace any proxies onto mat-forming material within a value about to be written into a component with the plain
+     * values which they front, so that the proxies themselves are not written into the component's live layer - a value
+     * which is itself such a proxy, e.g. one read from a component and written back elsewhere, and any held within
+     * fresh arrays and plain objects at any depth, as assembled by spreading proxied material, e.g.
+     * `[...that.list, item]` or `{...entry, adds: entry.adds.filter(...)}`. A proxy written back beneath the site it
+     * fronts would refer to itself, and every later read through it would recurse without end. Only arrays and plain
+     * objects are traversed - any other value, e.g. a Blob, a DOM node, or an instance of a class, is written as it is,
+     * as is a proxy onto a component, which stands for a reference to it
      * @param {any} value - The value to be written
+     * @param {Map} [visiting] - The arrays and objects traversed so far, each with its replacement, so that a cycle
+     * within the value is followed once
      * @return {any} The value with any such proxies replaced, which is the value itself if it holds none
      */
-    fluid.deproxyMat = function (value) {
-        let togo = value;
-        if (fluid.deproxyMatValue(value) === value) {
-            if (Array.isArray(value)) {
-                const mapped = value.map(fluid.deproxyMatValue);
-                togo = mapped.some((element, i) => element !== value[i]) ? mapped : value;
-            } else if (fluid.isPlainObject(value, true)) {
-                const mapped = Object.entries(value).map(([key, member]) => [key, fluid.deproxyMatValue(member)]);
-                togo = mapped.some(([key, member]) => member !== value[key]) ? Object.fromEntries(mapped) : value;
-            }
+    fluid.deproxyMat = function (value, visiting = new Map()) {
+        // A value which is itself a proxy, e.g. one read from a component and written elsewhere, is unwrapped to what a
+        // read through it finds - its material with the signals within it resolved, as material derived from
+        // configuration holds them, e.g. a member holding a $compute. A proxy within a fresh array or object, e.g. one of
+        // those spread from proxied material, is unwrapped to its material
+        const unwrapped = visiting.size === 0 && fluid.deproxyMatValue(value) !== value ? fluid.flattenSignals(value[$t]) : fluid.deproxyMatValue(value);
+        let togo = unwrapped;
+        if (visiting.has(unwrapped)) {
+            togo = visiting.get(unwrapped);
+        } else if (Array.isArray(unwrapped)) {
+            visiting.set(unwrapped, unwrapped);
+            const mapped = unwrapped.map(element => fluid.deproxyMat(element, visiting));
+            togo = mapped.some((element, i) => element !== unwrapped[i]) ? mapped : unwrapped;
+            visiting.set(unwrapped, togo);
+        } else if (fluid.isPlainObject(unwrapped, true) && !fluid.isUnavailable(unwrapped)) {
+            visiting.set(unwrapped, unwrapped);
+            const mapped = Object.entries(unwrapped).map(([key, member]) => [key, fluid.deproxyMat(member, visiting)]);
+            togo = mapped.some(([key, member]) => member !== unwrapped[key]) ? Object.fromEntries(mapped) : unwrapped;
+            visiting.set(unwrapped, togo);
         }
         return togo;
     };
@@ -1482,14 +1497,16 @@ const $fluidILScope = function (fluid) {
             const rendered = fluid.isPrimitive(ref) ? ref : fluid.renderContextReference(parsed);
             // A reference which might designate its own site is cached per site, so that it is checked at each
             const key = segs && fluid.segsOverlap(segs, fluid.pathToSegs(parsed.path)) ? rendered + " at " + segs.join(".") : rendered;
-            const existing = shadow.contextReferenceMap[key];
+            // A reference into a local context, e.g. a method's argument {0}, whose value was captured above, belongs to the
+            // one invocation resolving it - it is never cached, lest a later invocation be given the value of the first
+            const cacheable = localContext === fluid.NoValue;
+            const existing = cacheable ? shadow.contextReferenceMap[key] : undefined;
             if (existing) {
                 return existing;
             } else {
                 // The values at a path in each component matched by a selector, as last delivered
                 let previousSelected = null;
-                // Next: Make sure we never allocate a cell for a local context, or if we do, cache it somewhere appropriate
-                const refComputer = shadow.contextReferenceMap[key] = fluid.cell(undefined, {name: `fetchContextReference for ${JSON.stringify(ref)} at path ${shadow.path}`}).computed(function fetchContextReference() {
+                const refComputer = fluid.cell(undefined, {name: `fetchContextReference for ${JSON.stringify(ref)} at path ${shadow.path}`}).computed(function fetchContextReference() {
                     // TODO: Need to cache these per site
                     const target = fluid.deSignal(contextTarget);
                     if (fluid.isUnavailable(target)) {
@@ -1538,6 +1555,9 @@ const $fluidILScope = function (fluid) {
                         }
                     }
                 }, null);
+                if (cacheable) {
+                    shadow.contextReferenceMap[key] = refComputer;
+                }
                 return Object.assign(refComputer, {parsed, site: {shadow, segs}, $variety: "$contextRef"});
             }
         }
@@ -1552,6 +1572,62 @@ const $fluidILScope = function (fluid) {
      * @param {String[]} segs - An array of path segments to traverse within the `shadowMap`.
      * @return {String[]|null} Path to any reactive root found
      */
+    // Material sourced from the arguments to fluid.def is mat-forming: proxied wherever it is read, including as the
+    // argument of a computation, effect or method, and written as a reactive root is, by an immutable update of the member
+    // holding it. Anything else, e.g. the product of a $compute, is free material, and is not touched. For now, a member
+    // is so marked only if its material holds no reference and no directive - see
+    // a-scratch/reports/nested-writes-to-plain-material.md §7-8
+    fluid.definitionMaterialIsMatForming = true;
+
+    /**
+     * Determine whether merged material is plain definition material - an object or array holding no directive record and
+     * no reference, which a layer's definition or a component's user arguments supplied as it stands
+     * @param {any} material - The merged material of a member
+     * @return {Boolean} `true` if it is
+     */
+    fluid.isDefinitionMaterial = function (material) {
+        let plain = fluid.isPlainObject(material) && !fluid.isSignal(material) && !fluid.isComponent(material);
+        if (plain) {
+            const visit = value => {
+                if (fluid.isPlainObject(value, true)) {
+                    Object.entries(value).forEach(([key, member]) => {
+                        if (key.startsWith("$")) {
+                            plain = false;
+                        } else {
+                            visit(member);
+                        }
+                    });
+                } else if (Array.isArray(value)) {
+                    value.forEach(visit);
+                } else if (typeof(value) === "string" && fluid.isILReference(value)) {
+                    plain = false;
+                } else if (value !== null && typeof(value) === "object" && !Object.isFrozen(value) && !fluid.isPlainObject(value)) {
+                    // e.g. a signal, component or DOM node within it
+                    plain = false;
+                }
+            };
+            visit(material);
+        }
+        return plain;
+    };
+
+    /**
+     * Mark each top-level member of a component holding plain definition material as a reactive root in its shadow map.
+     * A member once so marked stays so, e.g. once written whole, when its merged material is the cell of the live layer
+     * holding what was written - the members marked are held by the shadow, which survives remerging
+     * @param {Shadow} shadow - The component's shadow
+     * @param {Object} flatMerged - Its merged material
+     */
+    fluid.markDefinitionMaterial = function (shadow, flatMerged) {
+        const marked = shadow.definitionMaterialMembers ||= new Set();
+        Object.entries(flatMerged).forEach(([key, material]) => {
+            if (!key.startsWith("$") && (marked.has(key) || fluid.isDefinitionMaterial(material))) {
+                marked.add(key);
+                fluid.getRecInsist(shadow.shadowMap, [key, $m]).reactiveRoot = true;
+            }
+        });
+    };
+
     fluid.findReactiveRoot = function (shadowMap, segs) {
         let current = shadowMap;
         for (let i = 0; i < segs.length; ++i) {
@@ -1709,13 +1785,18 @@ const $fluidILScope = function (fluid) {
         }
     };
 
+    // The value of a positional argument {N} of a method which was not supplied at the call site. It is absent rather
+    // than unavailable, and is delivered to the method's function as undefined, as in JavaScript - it neither defers
+    // nor prevents the method's invocation, as an unavailable argument does - see fluid.expandMethodRecord. It is
+    // resolved as an unavailable value only since a cell holding undefined is taken to be unavailable
+    fluid.absentArgument = fluid.unavailable({message: "No argument was supplied at this position to the method call"}, "config");
+
     fluid.makeArgResolver = function () {
         const that = {
             backing: [],
             resolve: function (context) {
                 const argNum = +context;
-                return Number.isInteger(+argNum) ? (argNum in that.backing ? that.backing[argNum] :
-                    fluid.unavailable({message: "No argument at position " + context + " was supplied to this method call"})) : fluid.NoValue;
+                return Number.isInteger(+argNum) ? (argNum in that.backing ? that.backing[argNum] : fluid.absentArgument) : fluid.NoValue;
             }
         };
         return that;
@@ -1746,6 +1827,38 @@ const $fluidILScope = function (fluid) {
      * @param {String[]} segs - The path where this method record appears in its component
      * @return {Function} A function that can be invoked with arguments, dispatching the resolved method with the provided arguments.
      */
+    /**
+     * Defer the invocation of a `$method` some of whose arguments are pending until all of them are available, e.g. a
+     * handler invoked by the user whilst a value it acts on is being fetched afresh. The invocation is made once, with
+     * the first values of the arguments which are all available, and carries the sources of the update in which it was
+     * requested, e.g. "dom" for one made by the user - see fluid.cell.withAmbientSource. Should any argument fail rather
+     * than become available, the function is not invoked, the failure is logged, and the promise resolves with the
+     * unavailable value, as an invocation made whilst the argument had failed would return it. It does not reject, since
+     * many callers, e.g. a handler of a DOM event, discard what a method returns, and a rejection would go unhandled.
+     * @param {Array<Signal|any>} resolvedArgs - The method's arguments, as resolved for this invocation
+     * @param {Function} invoke - Invokes the method's function with the flattened values of its arguments
+     * @param {String} name - A name for the invocation, for diagnostics
+     * @param {any[]|null} sources - The sources of the update in which the invocation was requested
+     * @return {Promise<any>} A promise for the result of the method's function, resolving with it once invoked - or,
+     * should the function itself return a promise, with what that resolves to - or with the unavailable value of an
+     * argument which failed
+     */
+    fluid.deferMethodInvocation = function (resolvedArgs, invoke, name, sources) {
+        const argsSignal = fluid.cell(undefined, {name: `Arguments awaited by ${name}`}).computed(() => {
+            const flatArgs = resolvedArgs.map(fluid.flattenSignals).map(arg => arg === fluid.absentArgument ? undefined : arg);
+            return flatArgs.find(fluid.isUnavailable) || flatArgs;
+        }, []);
+        return fluid.cell.waitFor(argsSignal).then(flatArgs => {
+            const result = sources ? fluid.cell.withAmbientSource(sources, invoke)(flatArgs) : invoke(flatArgs);
+            // Invoked outside any handler or update, nothing else stabilises what the method has written
+            fluid.cell.stabilize();
+            return result;
+        }, unavailable => {
+            fluid.log(fluid.logLevel.FAIL, `Not invoking ${name}, since one of its arguments failed whilst it was awaited: `, unavailable);
+            return unavailable;
+        });
+    };
+
     fluid.expandMethodRecord = function (record, shadow, segs) {
         // A method is an action rather than a computation - any values it reads are consulted, and do not become
         // dependencies of a computation or effect which happens to invoke it, e.g. an effect calling a method which
@@ -1758,12 +1871,40 @@ const $fluidILScope = function (fluid) {
             const resolver = fluid.makeArgResolver();
             resolver.record = record; // Put this for visibility in debugger
             const argRecs = fluid.makeArray(record.args);
+            const invoke = flatArgs => fluid.cell.untracked(() => funcResolver().apply(shadow, flatArgs));
+            const name = `$method at path ${segs.join(".")} of component at path ${shadow.path}`;
+            // The invocations of the method deferred and not yet complete, and a promise which settles once the last of
+            // them has - each awaits the one before, so that they act in the order made, each on the world as the one
+            // before left it, rather than all on the values their arguments first took
+            let queued = 0;
+            let queueTail = Promise.resolve();
+            const enqueue = (resolvedArgs, sources) => {
+                ++queued;
+                const run = queueTail.then(() => fluid.deferMethodInvocation(resolvedArgs, invoke, name, sources))
+                    .finally(() => --queued);
+                // A deferred invocation's promise never rejects, but the tail is guarded nonetheless
+                queueTail = run.then(() => {}, () => {});
+                return run;
+            };
             togo = function invokeMethod(...args) {
                 resolver.backing = args;
                 const resolvedArgs = fluid.resolveArgMaterial(argRecs, shadow, segs, resolver.resolve);
-                // TODO: if it is unavailable, await a promise for them
-                const flatArgs = resolvedArgs.map(fluid.flattenSignals).map(arg => fluid.isUnavailable(arg) ? undefined : arg);
-                return fluid.isUnavailable(flatArgs) ? flatArgs : fluid.cell.untracked(() => funcResolver().apply(shadow, flatArgs));
+                const flatArgs = resolvedArgs.map(fluid.flattenSignals).map(arg => arg === fluid.absentArgument ? undefined : arg);
+                const unavailable = flatArgs.find(fluid.isUnavailable);
+                let togo;
+                if (queued > 0) {
+                    // An invocation made whilst earlier ones are deferred joins them, rather than overtaking them
+                    togo = enqueue(resolvedArgs, fluid.cell.ambientSources);
+                } else if (unavailable === undefined) {
+                    togo = invoke(flatArgs);
+                } else if (fluid.isPending(fluid.unwrapProxy(unavailable))) {
+                    togo = enqueue(resolvedArgs, fluid.cell.ambientSources);
+                } else {
+                    fluid.log(fluid.logLevel.FAIL, `Not invoking $method at path ${segs.join(".")} of component at path ${shadow.path}, `
+                        + "since one of its arguments is unavailable: ", unavailable);
+                    togo = unavailable;
+                }
+                return togo;
             };
         } else { // Fast path just directly dispatches args
             togo = function applyDirectMethod(...args) {
@@ -1783,6 +1924,8 @@ const $fluidILScope = function (fluid) {
      * arguments have rested unchanged for this long, with their latest values, rather than on every notification. A
      * pending run is cancelled if the effect is disposed. Note that a debounced effect runs outside the reactive graph, so
      * that fluid.cell.settle, and hence a static rendering, does not wait for it
+     * @property {Boolean} [isFree] - For a `$compute` record, `true` if the computation is run even whilst any of its arguments
+     * is unavailable, receiving the unavailable value as it stands, rather than short-circuiting to an unavailable value
      * @property {String|Function} [equiv] - For a `$compute` record, the policy for when a recomputation leaves its value
      * morally unchanged - a function `(oldValue, newValue) => Boolean`, or the global name of one, e.g.
      * "fluid.equiv.elementwise". The computed cell then keeps the value it held, and notifies nothing - see
@@ -1871,7 +2014,10 @@ const $fluidILScope = function (fluid) {
             const previous = fluid.isUnavailable(togo._value) ? togo._value.staleValue : togo._value;
             return dispatchCompute(...args.map(arg => arg === fluid.OldValue ? previous : arg));
         };
-        const togo = fluid.cell(undefined, equiv ? {name, equiv} : {name}).computed(dispatchWithOldValue, fluid.flattenedArgCells(resolvedArgs, name));
+        // A free computation is run even whilst an argument is unavailable, and receives it as it stands, e.g. to disable
+        // a control whilst what it acts on is pending - rather than short-circuiting to an unavailable value itself
+        const togo = fluid.cell(undefined, equiv ? {name, equiv} : {name}).computed(dispatchWithOldValue, fluid.flattenedArgCells(resolvedArgs, name),
+            record.isFree ? {isFree: true} : undefined);
         togo.$variety = "$compute";
         // The site of the computation, so that a trace may record its value - see fluid.traceOutputDocuments
         togo.$computeSite = {shadow, segs: [...segs]};
@@ -2291,6 +2437,58 @@ const $fluidILScope = function (fluid) {
      * @return {Function} A disposer function for the created effect. The function object includes a `$variety` property set to `"$effect"`.
      */
     fluid.expandEffectRecord = function (record, shadow, segs) {
+        let togo;
+        if (fluid.isClientOnlyEffect(shadow, segs)) {
+            togo = fluid.inertEffect(shadow, segs);
+        } else {
+            togo = fluid.expandLiveEffectRecord(record, shadow, segs);
+        }
+        return togo;
+    };
+
+    /**
+     * Determine whether an effect is not to be run in this host since it is written by a layer whose Single File
+     * Component holds a script for the browser alone, which this host, e.g. a static build, does not evaluate - such an
+     * effect may rely on what the script defines, e.g. a global `window.Chart`, and so either fail or, polling for it,
+     * never finish. Its rendering is left to the browser - see fluid.clientScriptLayers
+     * @param {Shadow} shadow - The shadow of the effect's component
+     * @param {String[]} segs - The path of the effect in its component
+     * @return {Boolean} `true` if the effect is not to be run
+     */
+    fluid.isClientOnlyEffect = function (shadow, segs) {
+        let togo = false;
+        if (fluid.clientScriptLayers && fluid.clientScriptLayers.size > 0 && !fluid.hostEvaluatesClientScripts()) {
+            const layerName = fluid.layerForSite({shadow, segs});
+            togo = !!layerName && fluid.clientScriptLayers.has(layerName);
+        }
+        return togo;
+    };
+
+    /**
+     * Make an effect which does nothing, standing in for one which is not to be run in this host - see
+     * fluid.isClientOnlyEffect
+     * @param {Shadow} shadow - The shadow of the effect's component
+     * @param {String[]} segs - The path of the effect in its component
+     * @return {Function} A disposer function for the effect, with `$variety` "$effect"
+     */
+    fluid.inertEffect = function (shadow, segs) {
+        const layerName = fluid.layerForSite({shadow, segs});
+        const togo = fluid.cell.effect(fluid.identity, [], {
+            name: `$effect at path ${segs} of component at path ${shadow.path}, not run since layer ${layerName} has a script for the browser alone`});
+        togo.$variety = "$effect";
+        fluid.log("Not running effect at path " + segs.join(".") + " of component at " + shadow.path + " - its layer " +
+            layerName + " has a script for the browser alone, which this host does not evaluate");
+        return togo;
+    };
+
+    /**
+     * Expand an effect-style function record into a reactive effect which runs - see fluid.expandEffectRecord
+     * @param {FuncRecord} record - The record describing the effect-style function
+     * @param {Shadow} shadow - The current component's shadow record
+     * @param {String[]} segs - The path where this effect record appears in its component
+     * @return {Function} A disposer function for the created effect, with `$variety` "$effect"
+     */
+    fluid.expandLiveEffectRecord = function (record, shadow, segs) {
         const {func, resolvedArgs} = fluid.resolveFuncRecord(record, shadow, [...segs, "$effect"]);
         const dispatch = fluid.makeFuncDispatcher(func);
         // Any cell the effect sets is marked with its declared source, e.g. "self" for changes it makes on behalf of its
@@ -3078,6 +3276,10 @@ const $fluidILScope = function (fluid) {
             const listComputer = fluid.pushSubcomponentPotentia(shadow, key, [{expanded: listLayer, mergeRecordName: sourceLayer}]);
             // This gets read from the componentList computed scope above
             listShadow = listComputer.shadow;
+            // Recorded so that the site of what a member's iteration variable holds may be found within the source, even
+            // where the source is computed, and so lends its elements no site of their own - see fluid.staticEditor
+            listShadow.forRecord = forRecord;
+            listShadow.forSource = sourceSignal;
             const effectKey = "listComponent-" + segs.join(".");
             // Cod reactivity to keep component list in sync with source signal
             shadow.frameworkEffects[effectKey] = fluid.cell.effect( () => {
@@ -3683,6 +3885,9 @@ const $fluidILScope = function (fluid) {
             const instance = fluid.freshComponent(potentia.props, shadow);
 
             fluid.transferShadowMap(shadow.shadowMap, shadow.layerMap);
+            if (fluid.definitionMaterialIsMatForming) {
+                fluid.markDefinitionMaterial(shadow, flatMerged);
+            }
             // These props may just be the id for a free component
 
             instance.instanceId = shadow.instanceId++;
@@ -3824,9 +4029,15 @@ const $fluidILScope = function (fluid) {
             // A product may be carried over even though its record has changed - e.g. a subcomponent whose record is
             // merged afresh from several layers will have been pushed its new potentia, and must not be disposed
             const carriedOver = newRecord?.signalProduct === oldRecord.signalProduct;
-            if (oldRecord.signalProduct?.dispose && (!newRecord || newRecord.signalRecord !== oldRecord.signalRecord) && !carriedOver) {
-                // fluid.log(`Disposing effect at path ${segs.join(".")} for component at path ${shadow.path}`);
-                oldRecord.signalProduct?.dispose(); // dispose old effect/bindable/component that is not configured after adaptation
+            const product = oldRecord.signalProduct;
+            if (product && (!newRecord || newRecord.signalRecord !== oldRecord.signalRecord) && !carriedOver) {
+                if (product.dispose) {
+                    // fluid.log(`Disposing effect at path ${segs.join(".")} for component at path ${shadow.path}`);
+                    product.dispose(); // dispose old effect/bindable/component that is not configured after adaptation
+                } else if (product._iterable) {
+                    // An asynchronous computation streaming from an iterator, e.g. a query, which would otherwise run on
+                    fluid.cell.releaseIterable(product);
+                }
             }
             // Fresh effect will be allocated in fluid.scheduleEffects
         });
@@ -4016,6 +4227,70 @@ const $fluidILScope = function (fluid) {
     };
 
     /**
+     * Read a member of a component through its proxy whose value is unavailable, e.g. pending whilst it is fetched.
+     * Within a computation, it reads as its unavailable value, so that the computation short-circuits, and runs again
+     * once the member is available. Elsewhere - in imperative code, e.g. the function of a `$method`, which runs
+     * untracked - there is nothing to run again, and an unavailable value would pass for data: it is truthy, and every
+     * path into it reads as another unavailable value, so that e.g. `if (self.trusted)` takes a pending value as true,
+     * and `self.result.objects.map` is not a function. Reading it there is therefore an error, reporting why the member
+     * is unavailable, as reading a member of a component which is itself unavailable is - see
+     * fluid.readUnavailableComponent. Data a method needs should be supplied as its arguments, whereupon its invocation
+     * is deferred until they are available - see fluid.expandMethodRecord. Code which must inspect a member which may
+     * be unavailable reads it with fluid.peekMember.
+     * @param {Shadow} shadow - The shadow of the component
+     * @param {String[]} segs - The path of the member
+     * @param {Unavailable} unavailable - The member's unavailable value
+     * @return {Proxy<Unavailable>} A proxy onto the unavailable value, within a computation
+     */
+    fluid.readUnavailableMember = function (shadow, segs, unavailable) {
+        if (fluid.trackingVars.CurrentReaction) {
+            return fluid.unavailableProxy(unavailable);
+        } else {
+            const error = new fluid.FluidError(`Cannot read member ${segs.join(".")} of component at path ${shadow.path} outside a `
+                + `computation, since it is unavailable: ${unavailable.message} - supply it as an argument of a $method, `
+                + "or inspect it with fluid.peekMember");
+            error.unavailable = unavailable;
+            throw error;
+        }
+    };
+
+    /**
+     * Read the value of a member of a component as it stands, untracked, whether or not it is available - e.g. to
+     * determine whether a member is pending, which reading it through the component's proxy outside a computation does
+     * not permit - see fluid.readUnavailableMember
+     * @param {fluid.component} that - The component
+     * @param {String|String[]} path - The path of the member
+     * @return {any} The member's value, which may be unavailable, as a plain value rather than through a proxy, any
+     * references within it resolved
+     */
+    fluid.peekMember = function (that, path) {
+        // The target of a component's proxy is its computer, or for a subcomponent read through its parent its
+        // $component signal - each records the component's shadow
+        const shadow = that[$t]?.shadow || fluid.unwrapProxy(that)[$m];
+        return fluid.cell.untracked(() => fluid.resolveSignalsDeep(fluid.getForComponent(shadow, path)));
+    };
+
+    /**
+     * Resolve a value which may hold signals at any depth within plain objects and arrays, e.g. a member holding a record
+     * whose members are references, to plain data holding their values. A component, or any other value which is not a
+     * plain object or array, is returned as it is
+     * @param {any} value - The value, or a signal or proxy for it
+     * @return {any} The value, with every signal within it resolved
+     */
+    fluid.resolveSignalsDeep = function (value) {
+        const resolved = fluid.unwrapProxy(fluid.isSignal(value) ? fluid.deSignal(value) : value);
+        let togo = resolved;
+        if (fluid.isSignal(resolved)) {
+            togo = fluid.resolveSignalsDeep(resolved);
+        } else if (Array.isArray(resolved)) {
+            togo = resolved.map(fluid.resolveSignalsDeep);
+        } else if (fluid.isPlainObject(resolved, true) && !fluid.isUnavailable(resolved) && !fluid.isComponent(resolved)) {
+            togo = fluid.transform(resolved, fluid.resolveSignalsDeep);
+        }
+        return togo;
+    };
+
+    /**
      * Front the unavailable value of a component which is unavailable, as returned amongst the results of
      * fluid.queryILSelector, with a proxy which reads as that component would through its own proxy: the members of the
      * unavailable value itself, e.g. its `message`, read as normal, as do those probed by generic code, e.g. `then`,
@@ -4049,7 +4324,8 @@ const $fluidILScope = function (fluid) {
      * onto it so that writes through it are applied to the original data source rather than to the referring component.
      * @param {Signal<any>} next - The signal held at the member
      * @param {any} upcoming - The designalised value of the signal
-     * @return {Proxy|any} A proxy onto the terminal site if it is mat-forming, otherwise the supplied value
+     * @return {Proxy|any} A proxy onto the terminal site if it is mat-forming, otherwise the supplied value - which, if
+     * drawn from a layer's definition, is frozen - see fluid.freezeLayerMaterial
      */
     fluid.proxyUpstream = function (next, upcoming) {
         const sited = fluid.deSignalToSite(next);
@@ -4124,7 +4400,11 @@ const $fluidILScope = function (fluid) {
         // The root proxy dereferences the component's current instance on every access, and so is held by the shadow
         // itself, as `shadow.proxy`, rather than by the shadowMap of any one instance - it keeps its identity across turnover
         const isRoot = segs.length === 0;
-        const rec = isRoot ? null : fluid.getRecInsist(shadow.shadowMap, [...segs, $m]);
+        // A proxy onto the sited signal of its path is held beside that signal, in the sitedRefMap, which survives
+        // turnover of the component - so that it keeps its identity, and a reader given it as an argument does not take
+        // it for a change. Any other is held in the shadowMap of the instance
+        const sitedRec = isRoot ? null : fluid.get(shadow.sitedRefMap, [...segs, $m]);
+        const rec = isRoot ? null : sitedRec && sitedRec.sitedRef === inTarget ? sitedRec : fluid.getRecInsist(shadow.shadowMap, [...segs, $m]);
         const existing = isRoot ? shadow.proxy : rec.proxy;
         if (existing) {
             return existing;
@@ -4201,7 +4481,7 @@ const $fluidILScope = function (fluid) {
                         // If it is unavailable, we need to ensure that user does not try to dereference into it by next property access
                         // If it is another component, hand off to fresh lineage of proxy
                         // A component reached by any other route, e.g. one injected from elsewhere, is proxied at its own site
-                        return fluid.isUnavailable(upcoming) ? fluid.unavailableProxy(upcoming) :
+                        return fluid.isUnavailable(upcoming) ? fluid.readUnavailableMember(shadow, nextSegs, upcoming) :
                             next.$variety === "$component" ? fluid.proxyMat(next, next.shadow, []) :
                                 fluid.isComponent(upcoming) && upcoming[$m].computer ? fluid.proxyMat(upcoming[$m].computer, upcoming[$m], []) :
                                     !fluid.isPlainObject(upcoming) ? upcoming :
@@ -4246,21 +4526,41 @@ const $fluidILScope = function (fluid) {
                 return true;
             };
 
-            const proxy = new Proxy(target, {
-                get: getHandler,
-                set: setHandler,
-                deleteProperty: deleteHandler,
+            // Array material is proxied over a stand-in array, so that the proxy passes Array.isArray, and is spread by
+            // Array.prototype.flat and concat, as the material it fronts would be - a proxy is an array exactly when its
+            // target is. Each trap reads through the signal, as for any other material. The stand-in's own `length` is
+            // non-configurable, as the material's is, so that a proxy may report it so
+            const standIn = !isRoot && Array.isArray(fluid.deSignalSoft(target)) ? [] : null;
+            const proxy = new Proxy(standIn || target, {
+                get: (proxyTarget, prop) => getHandler(target, prop),
+                set: (proxyTarget, prop, value) => setHandler(target, prop, value),
+                deleteProperty: (proxyTarget, prop) => deleteHandler(target, prop),
+                // Presence is that of the material, not of the stand-in - e.g. Array.prototype.flat asks whether each
+                // index is present before reading it
+                has: (proxyTarget, prop) => prop in Object(fluid.deSignalSoft(target) ?? {}),
                 // Pattern described at https://stackoverflow.com/a/50139861/1381443
                 // Each of these tolerates material which has gone away, as getHandler does
                 ownKeys: () => {
-                    return Reflect.ownKeys(Object(fluid.deSignalSoft(target) ?? {}));
+                    const keys = Reflect.ownKeys(Object(fluid.deSignalSoft(target) ?? {}));
+                    // The stand-in's non-configurable `length` must be reported, even if the material has gone away
+                    return standIn && !keys.includes("length") ? [...keys, "length"] : keys;
                 },
-                getOwnPropertyDescriptor: function (target, prop) {
-                    const descriptor = Reflect.getOwnPropertyDescriptor(Object(fluid.deSignalSoft(target) ?? {}), prop);
+                getOwnPropertyDescriptor: function (proxyTarget, prop) {
+                    const material = Object(fluid.deSignalSoft(target) ?? {});
+                    const descriptor = Reflect.getOwnPropertyDescriptor(material, prop) ??
+                        (standIn && prop === "length" ? {value: 0, writable: true, enumerable: false, configurable: false} : undefined);
                     // A proxy may report a property non-configurable only if its target holds it so - the target here
-                    // is the signal, not the material, e.g. an array, whose `length` is non-configurable
-                    if (descriptor && !descriptor.configurable && !Reflect.getOwnPropertyDescriptor(target, prop)) {
+                    // is the signal, or the stand-in, not the material, e.g. an array, whose `length` is non-configurable,
+                    // or frozen material. The signal may hold a property of the same name of its own, configurable, e.g.
+                    // `name`
+                    const own = Reflect.getOwnPropertyDescriptor(proxyTarget, prop);
+                    if (descriptor && !descriptor.configurable && (!own || own.configurable)) {
                         descriptor.configurable = true;
+                    }
+                    // A non-configurable property the target holds writable may not be reported read-only, e.g. the
+                    // `length` of frozen array material, reported against the stand-in's
+                    if (descriptor && own && !own.configurable && own.writable && descriptor.writable === false) {
+                        descriptor.writable = true;
                     }
                     return descriptor;
                 },

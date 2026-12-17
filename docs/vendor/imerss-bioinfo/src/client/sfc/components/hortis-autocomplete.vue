@@ -13,7 +13,7 @@ fluid.def("hortis.autocomplete", {
     },
     widget: {
         $bindable: {
-            bind: "hortis.autocomplete.bind({self}, {autocompleteHost}, {self}.view.renderedContainer, {global}.accessibleAutocomplete)",
+            bind: "hortis.autocomplete.bind({self}, {autocompleteHost}, {self}.view.container, {global}.accessibleAutocomplete)",
             onceOnly: true
         }
     }

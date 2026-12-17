@@ -303,16 +303,19 @@ hortis.seedMix.computeEstablished = function (pkg, siteObs, rowById, siteDefined
     return togo;
 };
 
-// The field of the observations naming the state of a data set of several states, and the prefix of the fields of the
-// taxa holding each one's establishment means in that state, e.g. establishmentOR - see notes/establishment-means-experiments.md
-hortis.seedMix.stateField = "state";
+// The field of the observations naming the state or province in which each was collected, and the prefix of the fields
+// of the taxa holding each plant's establishment means in a state, e.g. establishmentOR - see
+// notes/establishment-means-experiments.md. Establishment is a matter of where a plant grows, as iNaturalist judges it,
+// and so is read by where the observations were made rather than by the project they are drawn from, whose records may
+// lie beyond its state. A state for which the taxa hold no means, e.g. California, marks no plant introduced
+hortis.seedMix.stateField = "stateProvince";
 hortis.seedMix.establishmentPrefix = "establishment";
 
 /**
  * Compute the plants of the network which are introduced - those whose establishment means is "introduced" in any of
  * the states of the observations. Every other plant is treated as native, including any whose means is unknown, e.g.
- * since the state's checklist does not list it. A data set which is not of several states, without the field "state",
- * has no plant introduced.
+ * since the state's checklist does not list it. A data set whose observations do not name their state, without the field
+ * "stateProvince", has no plant introduced.
  * @param {VizPackage} pkg - The data package
  * @param {Object} network - The plant-pollinator network, as computed by `hortis.seedMix.computeNetwork`
  * @param {Boolean} siteDefined - `true` if any filter selecting a place is active

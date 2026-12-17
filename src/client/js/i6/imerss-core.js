@@ -1114,5 +1114,5 @@ fluid.def("hortis.vizLoader", {
     finalFilteredObs: "{self}.filteredObs",
     // The document into which the queries of startup are written when the page is rendered statically - see
     // hortis.queryCache. A visualisation which is not a view has no container, and binds none
-    queryCacheDocument: "$effect:hortis.queryCache.bindDocument({self}.view.renderedContainer)"
+    queryCacheDocument: "$effect:hortis.queryCache.bindDocument({self}.view.container)"
 });
