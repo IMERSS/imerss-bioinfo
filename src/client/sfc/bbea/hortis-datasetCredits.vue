@@ -13,7 +13,7 @@
 //     datasets: {
 //         BC: {
 //             code: "BCBA",
-//             name: "Native Bee Society of BC Bee Atlas",
+//             name: "British Columbia Bee Atlas",
 //             citation: "Zand, B., L. Best (2026). Native Bee Society of BC Bee Atlas Collection (...)"
 //         }
 //     }
@@ -128,7 +128,6 @@ hortis.datasetCredits.renderTooltip = function (shown, key) {
 
 <template>
     <div class="imerss-dataset-credits" hidden="@{noneShown}">
-        <div class="imerss-dataset-credits-banner">This view shows data from the following projects</div>
-        <ul class="imerss-dataset-credits-list" @id="rows"></ul>
+        <ul class="imerss-dataset-credits-list" aria-label="Projects whose data is shown" @id="rows"></ul>
     </div>
 </template>

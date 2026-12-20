@@ -11,8 +11,9 @@ body {
     font-family: "Source Sans 3", "Segoe UI", system-ui, Arial, Helvetica, sans-serif;
     display: flex;
     flex-flow: column;
-    margin: 8px;
-    height: calc(100vh - 16px); /* To allow for 8px margins */
+    margin: 0;
+    height: 100vh;
+    height: 100dvh; /* Excluding the toolbars of mobile browsers, where supported */
     overflow: hidden
 }
 
@@ -56,6 +57,71 @@ body {
     color: var(--mf-ink);
     font: 400 15px/1.45 "Source Sans 3", "Segoe UI", system-ui, Arial, Helvetica, sans-serif;
     -webkit-font-smoothing: antialiased;
+}
+
+/* Normalisation of controls and spacing formerly supplied by the Bootstrap 3 base styles in OSU.css */
+:where(.mf) button,
+:where(.mf) input,
+:where(.mf) optgroup,
+:where(.mf) select,
+:where(.mf) textarea {
+    color: inherit;
+    font: inherit;
+    margin: 0;
+}
+
+:where(.mf) input,
+:where(.mf) select,
+:where(.mf) textarea,
+:where(.mf) label {
+    max-width: 100%;
+}
+
+:where(.mf) button {
+    -webkit-appearance: button;
+    appearance: button;
+}
+
+:where(.mf) input[type="radio"],
+:where(.mf) input[type="checkbox"] {
+    line-height: normal;
+}
+
+:where(.mf) input[type="search"] {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+:where(.mf) input[type="range"] {
+    display: block;
+    width: 100%;
+}
+
+:where(.mf) label {
+    margin-bottom: 5px;
+}
+
+:where(.mf) h1,
+:where(.mf) h2,
+:where(.mf) h3,
+:where(.mf) h4,
+:where(.mf) h5,
+:where(.mf) h6 {
+    line-height: 1.1;
+}
+
+:where(.mf) canvas {
+    display: inline-block;
+    vertical-align: baseline;
+}
+
+:where(.mf) ul {
+    margin-top: 0;
+    margin-bottom: 10px;
+}
+
+:where(.mf) ul ul {
+    margin-bottom: 0;
 }
 
 /* Beat the flex column layout of .imerss-container in imerss-core.css */
@@ -545,9 +611,10 @@ body {
 /* Phenology and elevation filters */
 .imerss-facet .imerss-phenology-months .imerss-filter-body {
     display: grid;
+    /* The months run down the first column, January to June, then down the second */
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: none;
-    grid-auto-flow: row;
+    grid-template-rows: repeat(6, auto);
+    grid-auto-flow: column;
     gap: 2px 12px;
 }
 
@@ -655,6 +722,8 @@ body {
 /* ─── Mount points for the map and views ──────────────────────────── */
 
 .imerss-mount { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+/* Sized by the pane, so that the map's credits may query its size */
+.mf-mount-map { container: mf-map / size; }
 .mf-mount-net { display: flex; padding: 6px 12px 12px; }
 
 .imerss-reporter {
@@ -890,13 +959,52 @@ label.imerss-taxon { cursor: pointer; }
     margin: 2px;
 }
 
-@media screen and (max-width: 860px) {
-    .mf-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .mf-pane-filters { max-height: 40vh; }
+/* On narrow screens, and short ones held in landscape, there is no room for the views, which are hidden, leaving the
+   map beside or beneath the filters, and the grip between them is slimmer */
+@media screen and (max-width: 860px), screen and (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) {
+    .mf { --mf-grip: 6px; }
     .mf-middle { grid-template-rows: minmax(0, 1fr); }
-    .mf-pane-views { display: none; }
-    .mf-grip { display: none; }
+    .mf-pane-views, #mf-grip-strata { display: none; }
+    .mf-grip { touch-action: none; }
     .imerss-mobile-warning { display: block; }
+    .mf-grip-v .mf-grip-tab { width: 14px; height: 30px; }
+}
+
+/* Short screens held in landscape keep the filters beside the map, narrower */
+@media screen and (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) {
+    .mf { --mf-col-filters: 240px; }
+    /* Leaving the map what height there is */
+    .imerss-mobile-warning { display: none; }
+}
+
+/* Otherwise narrow screens stack the filters above the map, each given a share of the height, which the grip between
+   them, now lying horizontally, resizes */
+@media screen and (max-width: 860px) and (orientation: portrait), screen and (max-width: 860px) and (min-height: 501px) {
+    .mf {
+        --mf-row-filters: 34fr;
+        --mf-row-rest:    66fr;
+    }
+
+    .mf-shell {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, var(--mf-row-filters)) var(--mf-grip) minmax(0, var(--mf-row-rest));
+    }
+
+    .mf-shell.mf-f-closed { --mf-row-filters: 0fr; }
+
+    #mf-grip-filters { cursor: row-resize; }
+
+    #mf-grip-filters .mf-grip-tab {
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 30px;
+        height: 14px;
+    }
+
+    #mf-grip-filters .mf-grip-tab svg { transform: rotate(-90deg); }
+    #mf-grip-filters.mf-closed .mf-grip-tab svg { transform: rotate(90deg); }
+    .mf-shell.mf-f-closed #mf-grip-filters .mf-grip-tab { top: 0; left: 50%; transform: translateX(-50%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1036,9 +1144,33 @@ label.imerss-taxon { cursor: pointer; }
     display: block;
 }
 
+/* The names of the taxa against the bars - formerly styled by Bootstrap's .label in OSU.css, which set them in bold at
+   75% */
+.imerss-bipartite .label {
+    display: inline;
+    padding: 0.2em 0.6em 0.3em;
+    font-size: 90%;
+    line-height: 1;
+    color: #fff;
+    text-align: center;
+    white-space: nowrap;
+    vertical-align: baseline;
+    border-radius: 0.25em;
+}
+
 .bipartite-label {
     font-size: 18px;
     font-weight: 500;
+}
+
+/* The labels "Bees" and "Plants" unfold the filter sections of their taxa */
+.bipartite-label-button {
+    cursor: pointer;
+    fill: var(--mf-link);
+}
+
+.bipartite-label-button:hover {
+    text-decoration: underline;
 }
 
 /* Bee loading indicator adapted from https://codepen.io/Huyyy/pen/mdymXBr */
@@ -1238,4 +1370,102 @@ label.imerss-taxon { cursor: pointer; }
     100% {
         left: -95px;
     }
+}
+
+/* Credits for the projects whose data is shown, laid over the bottom left corner of the map */
+.imerss-dataset-credits {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 2;
+    max-width: calc(100% - 16px);
+    padding: 6px 8px;
+    background: var(--mf-panel);
+    border: 1px solid var(--mf-rule);
+    border-radius: var(--mf-radius);
+    box-shadow: var(--mf-shadow);
+    font-size: 12px;
+    color: var(--mf-ink);
+}
+
+.imerss-dataset-credits[hidden] {
+    display: none;
+}
+
+.imerss-dataset-credits-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.imerss-dataset {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Each project's badge is its logo, from the site of the project */
+.imerss-dataset-badge {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent center / contain no-repeat;
+    cursor: copy;
+}
+
+.imerss-dataset-badge:focus-visible {
+    outline: 2px solid var(--mf-accent-ink);
+    outline-offset: 1px;
+}
+
+.imerss-dataset-logo-OBA { background-image: url("../img/bbea/OBA-logo.png"); }
+.imerss-dataset-logo-WABA { background-image: url("../img/bbea/WABA-logo.png"); }
+.imerss-dataset-logo-IDBA { background-image: url("../img/bbea/IDBA-logo.png"); }
+.imerss-dataset-logo-BCBA { background-image: url("../img/bbea/BCBA-logo.png"); }
+
+/* Where the map is short or narrow enough that the credits, in their corner, risk reaching the map's controls above
+   them, they slim down to a row of their logos, each named by its tooltip and label */
+@container mf-map (max-height: 320px) or (max-width: 360px) {
+    .imerss-dataset-credits {
+        padding: 4px;
+    }
+
+    .imerss-dataset-credits-list {
+        flex-direction: row;
+        gap: 4px;
+    }
+
+    .imerss-dataset-badge {
+        width: 24px;
+        height: 24px;
+    }
+
+    .imerss-dataset-name {
+        display: none;
+    }
+}
+
+/* The project's code, read by screen readers but not shown */
+.imerss-dataset-code {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.imerss-dataset-copied {
+    color: var(--mf-accent-ink);
+    font-style: italic;
+}
+
+.imerss-dataset-tooltip {
+    max-width: 360px;
 }

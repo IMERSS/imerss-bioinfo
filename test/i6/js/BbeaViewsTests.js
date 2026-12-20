@@ -475,8 +475,8 @@ QUnit.test("Projects having observations shown are credited over the map", funct
     const credits = qs(".imerss-dataset-credits");
     const badges = () => qsa(".imerss-dataset-badge", credits).map(badge => badge.textContent.trim());
     assert.notOk(credits.hidden, "The credits are shown");
-    assert.equal(qs(".imerss-dataset-credits-banner", credits).textContent, "This view shows data from the following projects",
-        "Under their banner");
+    assert.equal(qs(".imerss-dataset-credits-list", credits).getAttribute("aria-label"), "Projects whose data is shown",
+        "In a list labelled for screen readers");
     assert.deepEqual(badges(), ["OBA", "WABA"], "Both projects having observations are credited, in the order configured");
     assert.deepEqual(qsa(".imerss-dataset-name", credits).map(name => name.textContent), ["Oregon Bee Atlas", "Washington Bee Atlas"],
         "Each by its name");

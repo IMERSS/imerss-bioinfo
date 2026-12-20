@@ -26,6 +26,9 @@ fluid.def("hortis.mfShell", {
     dragSlop: 3,
     // Width in pixels of the filter pane, or null for its default
     filterWidth: null,
+    // Share in percent of the shell's height given to the filter pane where it is stacked above the map, on narrow
+    // screens, or null for its default
+    filterShare: null,
     // Share in percent of the middle pane given to the map, or null for its default
     mapShare: null,
     filtersClosed: false,
@@ -36,7 +39,7 @@ fluid.def("hortis.mfShell", {
     press: {$transient: null},
     fullScreen: false,
     // The style of the shell's root, holding the custom properties sizing its panes
-    rootStyle: "$compute:hortis.mfShell.rootStyle({self}.filterWidth, {self}.mapShare)",
+    rootStyle: "$compute:hortis.mfShell.rootStyle({self}.filterWidth, {self}.filterShare, {self}.mapShare)",
     filtersGripLabel: "$compute:hortis.mfShell.gripLabel({self}.filtersClosed, filters)",
     viewsGripLabel: "$compute:hortis.mfShell.gripLabel({self}.viewsClosed, views)",
     fullScreenEffect: "$effect:hortis.mfShell.applyFullScreen({self}.fullScreen, {global}.document)"
@@ -45,12 +48,15 @@ fluid.def("hortis.mfShell", {
 /**
  * Compute the style of the shell's root from the sizes of its panes.
  * @param {Number|null} filterWidth - Width in pixels of the filter pane, or null for its default
+ * @param {Number|null} filterShare - Share in percent of the shell's height given to the filter pane where it is
+ * stacked above the map, or null for its default
  * @param {Number|null} mapShare - Share in percent of the middle pane given to the map, or null for its default
- * @return {String|null} The style, or null if neither has been set
+ * @return {String|null} The style, or null if none has been set
  */
-hortis.mfShell.rootStyle = function (filterWidth, mapShare) {
+hortis.mfShell.rootStyle = function (filterWidth, filterShare, mapShare) {
     const props = [
         ...(filterWidth === null ? [] : [`--mf-col-filters: ${filterWidth}px`]),
+        ...(filterShare === null ? [] : [`--mf-row-filters: ${filterShare}fr`, `--mf-row-rest: ${100 - filterShare}fr`]),
         ...(mapShare === null ? [] : [`--mf-row-map: ${mapShare}fr`, `--mf-row-net: ${100 - mapShare}fr`])
     ];
     return props.length > 0 ? props.join("; ") : null;
@@ -59,12 +65,20 @@ hortis.mfShell.rootStyle = function (filterWidth, mapShare) {
 hortis.mfShell.gripLabel = (closed, what) => (closed ? "Expand " : "Collapse ") + what;
 
 /**
+ * The axis along which a grip moves, read from its shape as laid out, since the filter pane's grip lies between it and
+ * the map vertically on wide screens and horizontally on narrow ones, where the pane is stacked above the map.
+ * @param {HTMLElement} grip - A `.mf-grip` element
+ * @return {String} "y" if the grip is wider than it is tall, and so moves vertically, otherwise "x"
+ */
+hortis.mfShell.gripAxis = grip => grip.offsetWidth > grip.offsetHeight ? "y" : "x";
+
+/**
  * Collapse or restore the pane beside a grip.
  * @param {hortis.mfShell} shell - The shell
- * @param {HTMLElement} grip - A `.mf-grip` element carrying `data-axis`
+ * @param {HTMLElement} grip - A `.mf-grip` element carrying `data-pane`, "filters" or "views", naming its pane
  */
 hortis.mfShell.toggleGrip = function (shell, grip) {
-    if (grip.dataset.axis === "y") {
+    if (grip.dataset.pane === "views") {
         shell.viewsClosed = !shell.viewsClosed;
     } else {
         shell.filtersClosed = !shell.filtersClosed;
@@ -74,15 +88,20 @@ hortis.mfShell.toggleGrip = function (shell, grip) {
 /**
  * Resize the panes beside a grip.
  * @param {hortis.mfShell} shell - The shell
- * @param {HTMLElement} grip - The grip being moved, carrying `data-axis`, and `data-min` and `data-max` if it moves in x
+ * @param {HTMLElement} grip - The grip being moved, carrying `data-pane`, and `data-min` and `data-max` bounding the
+ * width of the filter pane
  * @param {Number} position - The new position of the grip in client coordinates on its axis
  */
 hortis.mfShell.moveGrip = function (shell, grip, position) {
     const root = grip.closest(".imerss-container");
-    if (grip.dataset.axis === "y") {
+    if (grip.dataset.pane === "views") {
         const box = root.querySelector(".mf-middle").getBoundingClientRect();
         const raw = (position - box.top) / box.height * 100;
         shell.mapShare = Math.min(82, Math.max(18, raw));
+    } else if (hortis.mfShell.gripAxis(grip) === "y") {
+        const box = root.querySelector(".mf-shell").getBoundingClientRect();
+        const raw = (position - box.top) / box.height * 100;
+        shell.filterShare = Math.min(80, Math.max(10, raw));
     } else {
         const box = root.querySelector(".mf-shell").getBoundingClientRect();
         const size = position - box.left;
@@ -90,7 +109,7 @@ hortis.mfShell.moveGrip = function (shell, grip, position) {
     }
 };
 
-hortis.mfShell.axisPos = (grip, event) => grip.dataset.axis === "y" ? event.clientY : event.clientX;
+hortis.mfShell.axisPos = (grip, event) => hortis.mfShell.gripAxis(grip) === "y" ? event.clientY : event.clientX;
 
 hortis.mfShell.pointerDown = function (event, shell) {
     const grip = event.currentTarget;
@@ -140,7 +159,7 @@ hortis.mfShell.keyDown = function (event, shell) {
     if (less || more) {
         event.preventDefault();
         const box = grip.getBoundingClientRect();
-        const centre = grip.dataset.axis === "y" ? box.top + box.height / 2 : box.left + box.width / 2;
+        const centre = hortis.mfShell.gripAxis(grip) === "y" ? box.top + box.height / 2 : box.left + box.width / 2;
         hortis.mfShell.moveGrip(shell, grip, centre + (more ? 20 : -20));
     } else if (event.key === "Enter") {
         event.preventDefault();

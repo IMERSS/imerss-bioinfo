@@ -1,26 +1,21 @@
+/* Adjustments for this page of the header of the Oregon State University site, as styled by OSU.css, and of the page
+   holding it and the visualisation */
+
+/* Stratum2Light sets the name of the site in the header - OSU.css's own declaration refers to the font where the OSU
+   site serves it */
+@font-face {
+    font-family: 'Stratum2Light';
+    src: url(../fonts/OSU/Stratum2WebLight.woff2) format('woff2');
+}
+
 #navbar {
     width: 100%;
-    /** Weird height definitions are required to reduce jank on startup - perhaps viz content is oversized **/
+    flex: none;
+    /* A fixed height avoids jank on startup, as the visualisation's content renders */
     min-height: 130px;
     max-height: 130px;
     display: flex;
     flex-direction: column;
-}
-
-/** This is the cutpoint taken from OSU.css **/
-@media screen and (max-width: 1020px) {
-    #navbar {
-        min-height: 202px;
-        max-height: 202px;
-    }
-
-    .imerss-fullscreen {
-        display: none;
-    }
-}
-
-.breadcrumb {
-    margin-bottom: 5px;
 }
 
 #content-main {
@@ -30,19 +25,9 @@
     height: 100%;
 }
 
-.imerss-filters:first-child {
-    margin-top: -2px;
-}
-
 .imerss-record-reporter {
     padding-top: 0;
 }
-
-.imerss-copy-checklist {
-    top: 7px;
-}
-
-/** Account for slightly higher base font */
 
 .imerss-checklist .pretty {
     line-height: 1;
@@ -52,48 +37,98 @@
     line-height: 0.95;
 }
 
-/** Override boguss definition from OSU core styles */
-
-input[type="radio"], input[type="checkbox"] {
-    margin: 0;
+.imerss-fullscreen-mode #navbar {
+    display: none;
 }
 
-label {
-    display: revert;
-    font-weight: revert;
-}
+/* Below this width, where OSU.css would stack the parts of the header, it slims down instead, as the OSU site's own
+   pages do, to the university's logo beside the name of the site - the parent site, the search and the links to apply
+   and to MyCAS are dropped */
+@media screen and (max-width: 1020px) {
+    #navbar {
+        min-height: 78px;
+        max-height: 78px;
+    }
 
-body {
-    font-size: unset;
-    line-height: unset;
-}
+    #navbar .navbar-header {
+        display: flex;
+        align-items: center;
+        min-height: 64px;
+        padding: 0 16px;
+        margin: 0;
+        border-bottom: none;
+    }
 
-html {
-    font-size: unset;
-}
+    #navbar .navbar-header .navbar-logo {
+        flex: none;
+        margin: 0;
+        padding: 8px 16px 8px 0;
+        border-right: 1px solid #666;
+    }
 
+    #navbar .navbar-header .navbar-logo p {
+        margin: 0;
+    }
 
-@font-face {
-    font-family: 'Stratum2Web';
-    src: url(../fonts/OSU/Stratum2WebBold.woff2) format('woff2'),url(../fonts/OSU/Stratum2WebBold.woff) format('woff');
-}
+    #navbar .navbar-header .navbar-logo .logo {
+        margin: 0;
+        padding: 0;
+    }
 
-@font-face {
-    font-family: 'Stratum2Light';
-    src: url(../fonts/OSU/Stratum2WebLight.woff2) format('woff2'),url(../fonts/OSU/Stratum2WebLight.woff) format('woff');
-}
+    #navbar .navbar-header .navbar-logo img {
+        width: 150px;
+    }
 
-@font-face {
-    font-family: 'Stratum2Regular';
-    src: url(../fonts/OSU/Stratum2WebRegular.woff2) format('woff2'),url(../fonts/OSU/Stratum2WebRegular.woff) format('woff');
-}
+    #navbar .navbar-header .navbar-group {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: auto;
+        justify-content: center;
+        text-align: center;
+        border-left: none;
+        padding: 0 0 0 16px;
+    }
 
-@media screen and (max-width: 1058px) {
-    #navbar .navbar-main-menu {
+    #navbar .navbar-header .navbar-group .group-parent,
+    #navbar .navbar-header .navbar-upper-nav {
+        display: none;
+    }
+
+    #navbar .navbar-header .navbar-group a {
+        font-size: 20px;
+        line-height: 1.15;
+    }
+
+    .imerss-fullscreen {
         display: none;
     }
 }
 
-.imerss-fullscreen-mode #navbar, .imerss-fullscreen-mode .breadcrumb {
-    display: none;
+@media screen and (max-width: 600px), screen and (max-width: 1020px) and (max-height: 500px) and (orientation: landscape) {
+    #navbar {
+        min-height: 64px;
+        max-height: 64px;
+    }
+
+    #navbar .navbar-header {
+        min-height: 50px;
+        padding: 0 10px;
+    }
+
+    #navbar .navbar-header .navbar-logo {
+        padding-right: 10px;
+    }
+
+    #navbar .navbar-header .navbar-logo img {
+        width: 108px;
+    }
+
+    #navbar .navbar-header .navbar-group {
+        padding-left: 10px;
+    }
+
+    #navbar .navbar-header .navbar-group a {
+        font-size: 15px;
+        letter-spacing: 0.5px;
+    }
 }

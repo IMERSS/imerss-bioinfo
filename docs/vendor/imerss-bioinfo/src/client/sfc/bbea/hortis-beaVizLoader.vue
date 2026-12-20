@@ -157,7 +157,7 @@ fluid.def("hortis.beaVizLoader", {
         },
         BC: {
             code: "BCBA",
-            name: "Native Bee Society of BC Bee Atlas",
+            name: "British Columbia Bee Atlas",
             citation: "Zand, B., L. Best (2026). Native Bee Society of BC Bee Atlas Collection (Accessed via the Ecdysis Portal, ecdysis.org https://ecdysis.org/index.php)"
         },
         ID: {
@@ -370,7 +370,7 @@ hortis.beaVizLoader.loaded = () => true;
                 </div>
             </section>
 
-            <div class="mf-grip mf-grip-v" @class="mf-closed:@{shell.filtersClosed}" id="mf-grip-filters" data-axis="x"
+            <div class="mf-grip mf-grip-v" @class="mf-closed:@{shell.filtersClosed}" id="mf-grip-filters" data-pane="filters"
                 data-min="240" data-max="560" role="separator" aria-orientation="vertical" tabindex="0"
                 aria-label="Resize or collapse filters" @onpointerdown="hortis.mfShell.pointerDown({0}, {self}.shell)"
                 @onpointermove="hortis.mfShell.pointerMove({0}, {self}.shell)" @onpointerup="hortis.mfShell.pointerUp({0}, {self}.shell)"
@@ -408,7 +408,7 @@ hortis.beaVizLoader.loaded = () => true;
                     <div @id="recordReporter"></div>
                 </section>
 
-                <div class="mf-grip mf-grip-h" @class="mf-closed:@{shell.viewsClosed}" id="mf-grip-strata" data-axis="y" role="separator"
+                <div class="mf-grip mf-grip-h" @class="mf-closed:@{shell.viewsClosed}" id="mf-grip-strata" data-pane="views" role="separator"
                     aria-orientation="horizontal" tabindex="0" aria-label="Resize or collapse views"
                     @onpointerdown="hortis.mfShell.pointerDown({0}, {self}.shell)" @onpointermove="hortis.mfShell.pointerMove({0}, {self}.shell)"
                     @onpointerup="hortis.mfShell.pointerUp({0}, {self}.shell)" @onkeydown="hortis.mfShell.keyDown({0}, {self}.shell)">

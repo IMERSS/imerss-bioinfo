@@ -33,7 +33,6 @@ const bagatelle = path.resolve(__dirname, ".."),
 // Files referred to by the page itself, rather than by a module, copied from this checkout to the same path in docs
 const pageFiles = {
     "src/client/css/OSU.css": "css/OSU.css",
-    "src/client/css/OSU-superfish.css": "css/OSU-superfish.css",
     "src/client/css/OSU-overrides.css": "css/OSU-overrides.css",
     "src/client/img/OSU/OSU-logo.png": "img/OSU/OSU-logo.png",
     "src/client/img/external-link.svg": "img/external-link.svg",
