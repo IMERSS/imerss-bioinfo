@@ -400,14 +400,15 @@ fluid.def("hortis.libreMap.usEcoL3Tiles", {
  * @property {Number} opacity - The opacity of the ecoregions' fills and outlines
  * @property {String} outlineColour - The colour of their outlines
  * @property {Number} outlineWidth - The width of their outlines, in pixels
- * @property {String} attribution - The attribution of the tiles' sources
  * @property {Number} sortKey - The sort key of the layers drawing them - see hortis.libreMap.sortLayers
  */
 
 // The ecoregions drawn beneath the observations from a vector tile cache - the US Level III ecoregions and the
 // ecoprovinces of British Columbia, as built by b-team's tile_scripts/ecoregion_tiles.sh, each of whose features bears
 // its colour in the property `colour`. Drawn at the opacity at which hortis.libreMap.usEcoL3Tiles, the raster cache it
-// replaces, was drawn, in the same colours
+// replaces, was drawn, in the same colours. Their sources, not credited on the map for want of space, are the US EPA,
+// https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states and the BC Ministry of Environment,
+// https://catalogue.data.gov.bc.ca/dataset/ecoprovinces-ecoregion-ecosystem-classification-of-british-columbia
 fluid.def("hortis.libreMap.ecoregionTiles", {
     ecoregionTiles: {
         url: "https://usda-nifa-b-team.github.io/b-team/tiles/ecoregions_vector/{z}/{x}/{y}.pbf",
@@ -417,8 +418,6 @@ fluid.def("hortis.libreMap.ecoregionTiles", {
         opacity: 0.3,
         outlineColour: "#333333",
         outlineWidth: 0.75,
-        attribution: "Ecoregions: <a href=\"https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states\">US EPA</a>, " +
-            "<a href=\"https://catalogue.data.gov.bc.ca/dataset/ecoprovinces-ecoregion-ecosystem-classification-of-british-columbia\">BC Ministry of Environment</a>",
         sortKey: 1
     },
     addEcoregionTiles: "$effect:hortis.libreMap.addEcoregionTiles({self}, {self}.readyMap, {self}.ecoregionTiles, {global})"
@@ -440,8 +439,7 @@ hortis.libreMap.addEcoregionTiles = function (that, map, tiles, global) {
             type: "vector",
             tiles: [url],
             maxzoom: tiles.maxzoom,
-            bounds: tiles.bounds,
-            attribution: tiles.attribution
+            bounds: tiles.bounds
         });
         // A tile holding no ecoregion, e.g. one of the open sea within the tiles' bounds, is not written, and is
         // reported missing by the server - the map, having no listener to its errors, would log each

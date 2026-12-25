@@ -401,10 +401,6 @@ hortis.beaVizLoader.loaded = () => true;
                         <div class="imerss-map" @id="map"></div>
                         <div @id="datasetCredits"></div>
                     </div>
-                    <div class="imerss-mobile-warning">
-                        This visualisation is best viewed on a desktop browser. Whilst basic mapping and filtering is available in this view,
-                        displaying the plant-pollinator interaction network requires more space than is available on a mobile device.
-                    </div>
                     <div @id="recordReporter"></div>
                 </section>
 

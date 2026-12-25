@@ -128,7 +128,13 @@ files in this root. You can supply a `-o` option to output a file of a chosen na
 To preview the web UI, host this project via some suitable static web server and then access its `index.html`.
 
 Condensed versions of the visualisation source files suitable for production hosting (JS and CSS) can be output to the
-<build> directory via `node build.js`.
+<docs> directory via `npm run build`. This removes and rebuilds the whole of <docs> - parts of it can be rebuilt in place by
+
+* `npm run build:i6` - the visualisations ported to Infusion 6, together with the static files they refer to
+* `npm run build:verify` - builds nothing, but checks the plant-pollinator atlas built by `build:i6` in a headless browser
+* `npm run build:story` - the bundles from which Xetthecum's story map is built
+* `npm run build:legacy` - the bundle of the older visualisations driven by `.lz4` files
+* `npm run build:copy` - the static files alone - stylesheets, images, fonts, data and pages
 
 You can see such visualisations running online at locations like
 

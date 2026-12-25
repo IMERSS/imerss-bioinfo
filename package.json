@@ -6,6 +6,11 @@
     "scripts": {
         "lint": "fluid-lint-all",
         "build": "node build.js",
+        "build:legacy": "node build.js legacy",
+        "build:story": "node build.js story",
+        "build:copy": "node build.js copy",
+        "build:i6": "node build.js copy i6",
+        "build:verify": "node build.js verify",
         "test": "node test/i6/all.js",
         "test:i6": "node test/i6/all.js",
         "test:browser": "node test/i6/browserDemos.js"

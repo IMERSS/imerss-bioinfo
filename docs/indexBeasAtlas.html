@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0"
 >
 
-        <title>Melittoflora – Pacific Northwest Bee Atlases Plant-Pollinator Interactions</title
+        <title>Melittoflora – Western Bee Atlases</title
 >
 
         <!-- Umami analytics, to which each change of a filter is reported by hortis.umamiAnalytics. The hash of the URL,
@@ -23,7 +23,7 @@
         <!-- The site, as the module holding the page, and its map of the modules it depends upon, written by copyOut.js -->
         <fluid-module id="imerss-bioinfo-docs" src="./" modules="fluid-modules.json"></fluid-module>
 
-        <!-- The plant-pollinator visualisation, which imports every Single File Component, script and stylesheet it
+        <!-- The plant-pollinator visualisation, which imports the Single File Components, scripts and stylesheets it
              depends on -->
         <fluid-import src="%imerss-bioinfo/src/client/sfc/bbea/hortis-beaVizLoader.vue"></fluid-import>
         <!-- Reports each change of a filter to Umami - see hortis-umamiAnalytics.vue -->
@@ -6533,14 +6533,15 @@ fluid.def("hortis.libreMap.usEcoL3Tiles", {
  * @property {Number} opacity - The opacity of the ecoregions' fills and outlines
  * @property {String} outlineColour - The colour of their outlines
  * @property {Number} outlineWidth - The width of their outlines, in pixels
- * @property {String} attribution - The attribution of the tiles' sources
  * @property {Number} sortKey - The sort key of the layers drawing them - see hortis.libreMap.sortLayers
  */
 
 // The ecoregions drawn beneath the observations from a vector tile cache - the US Level III ecoregions and the
 // ecoprovinces of British Columbia, as built by b-team's tile_scripts/ecoregion_tiles.sh, each of whose features bears
 // its colour in the property `colour`. Drawn at the opacity at which hortis.libreMap.usEcoL3Tiles, the raster cache it
-// replaces, was drawn, in the same colours
+// replaces, was drawn, in the same colours. Their sources, not credited on the map for want of space, are the US EPA,
+// https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states and the BC Ministry of Environment,
+// https://catalogue.data.gov.bc.ca/dataset/ecoprovinces-ecoregion-ecosystem-classification-of-british-columbia
 fluid.def("hortis.libreMap.ecoregionTiles", {
     ecoregionTiles: {
         url: "https://usda-nifa-b-team.github.io/b-team/tiles/ecoregions_vector/{z}/{x}/{y}.pbf",
@@ -6550,8 +6551,6 @@ fluid.def("hortis.libreMap.ecoregionTiles", {
         opacity: 0.3,
         outlineColour: "#333333",
         outlineWidth: 0.75,
-        attribution: "Ecoregions: <a href=\"https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states\">US EPA</a>, " +
-            "<a href=\"https://catalogue.data.gov.bc.ca/dataset/ecoprovinces-ecoregion-ecosystem-classification-of-british-columbia\">BC Ministry of Environment</a>",
         sortKey: 1
     },
     addEcoregionTiles: "$effect:hortis.libreMap.addEcoregionTiles({self}, {self}.readyMap, {self}.ecoregionTiles, {global})"
@@ -6573,8 +6572,7 @@ hortis.libreMap.addEcoregionTiles = function (that, map, tiles, global) {
             type: "vector",
             tiles: [url],
             maxzoom: tiles.maxzoom,
-            bounds: tiles.bounds,
-            attribution: tiles.attribution
+            bounds: tiles.bounds
         });
         // A tile holding no ecoregion, e.g. one of the open sea within the tiles' bounds, is not written, and is
         // reported missing by the server - the map, having no listener to its errors, would log each
@@ -11516,7 +11514,7 @@ fluid.endSFCScript();
                     <div class="navbar-group navbar-col">
                         <div class="navbar-group-middle navbar-vcol">
                             <span class="group-parent"><a class="parent-site" href="https://agsci.oregonstate.edu"> College of Agricultural Sciences</a> <span class="group-header-separator">»</span> </span>
-                            <a class="group" href="https://agsci.oregonstate.edu/bee-atlas">Pacific Northwest Bee Atlases</a>          </div
+                            <a class="group" href="https://agsci.oregonstate.edu/bee-atlas">Melittoflora – Western Bee Atlases</a>          </div
 >
                     </div
 >
@@ -12048,10 +12046,6 @@ fluid.endSFCScript();
 ></ul
 ></div
 ></div
-><div class="imerss-mobile-warning">
-                        This visualisation is best viewed on a desktop browser. Whilst basic mapping and filtering is available in this view,
-                        displaying the plant-pollinator interaction network requires more space than is available on a mobile device.
-                    </div
 ><div class="imerss-reporter imerss-record-reporter"><p>Displaying <b title="Observation records matching every filter and the current bee and plant selections">213,718</b>
             of <span title="Total number of observation records in this dataset">213,718</span> records</p
 ></div

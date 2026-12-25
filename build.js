@@ -13,7 +13,8 @@ const path = require("path");
 // Builds into docs, for GitHub Pages, the older visualisations driven by .lz4 files, as imerss-viz-all.js, the bundles
 // of the "new" framework from which Xetthecum's story map is built, as imerss-viz-lib.js and imerss-viz-new-core.js,
 // and the pages of the newer visualisations ported to Infusion 6 together with the modules they depend upon - see
-// buildI6 below
+// buildI6 below. Each of these is a step which may be run by itself, as by the build:* scripts of package.json - see the
+// foot of this file
 
 const buildIndex = {
     libSource: [
@@ -152,14 +153,17 @@ const buildIndex = {
     // pages - see buildI6. The plant-pollinator atlas is verified as built, by the test of its round trip between its
     // minimal and hydrated forms - the others are written by the same steps, from the same modules
     i6Pages: ["indexBeasAtlas.html", "indexBlitz.html", "indexDiatoms.html"],
-    i6Verify: ["test/i6/bbeaHydrationRoundTrip.js", "docs", "indexBeasAtlas.html"]
+    i6Verify: {
+        page: "indexBeasAtlas.html",
+        test: "test/i6/bbeaHydrationRoundTrip.js"
+    }
 };
 
 // These two taken from reknit.js
 
-const copyGlob = function (sourcePattern, targetDir) {
+const copyGlob = function (sourcePattern, targetDir, exclude = []) {
     console.log("copyGlob ", sourcePattern);
-    const fileNames = glob.sync(sourcePattern);
+    const fileNames = glob.sync(sourcePattern).filter(filePath => !exclude.includes(path.basename(filePath)));
     console.log("Got files ", fileNames);
     fileNames.forEach(filePath => {
         const fileName = path.basename(filePath);
@@ -173,20 +177,21 @@ const copyGlob = function (sourcePattern, targetDir) {
 
 /** Copy dependencies into docs directory for GitHub pages **/
 
-const copyDep = function (source, target, replaceSource, replaceTarget) {
+/**
+ * Copy a file, a directory, or the files matching a glob
+ * @param {String} source - The source path, which may refer to a module, or be a glob
+ * @param {String} target - The target path - a directory if the source is a glob
+ * @param {String[]} [exclude] - The names of files matching a glob which are not to be copied
+ */
+const copyDep = function (source, target, exclude) {
     const targetPath = fluid.module.resolvePath(target);
     const sourceModule = fluid.module.refToModuleName(source);
     if (sourceModule && sourceModule !== "maxwell") {
         require(sourceModule);
     }
     const sourcePath = fluid.module.resolvePath(source);
-    if (replaceSource) {
-        const text = fs.readFileSync(sourcePath, "utf8");
-        const replaced = text.replace(replaceSource, replaceTarget);
-        fs.writeFileSync(targetPath, replaced, "utf8");
-        console.log(`Copied file: ${targetPath}`);
-    } else if (sourcePath.includes("*")) {
-        copyGlob(sourcePath, targetPath);
+    if (sourcePath.includes("*")) {
+        copyGlob(sourcePath, targetPath, exclude);
     } else {
         fs.ensureDirSync(path.dirname(targetPath));
         fs.copySync(sourcePath, targetPath);
@@ -226,6 +231,8 @@ const minify = async function (hash, filename) {
  * @return {Promise} A promise which resolves once the bundles are written
  */
 const buildStory = async function (buildIndex) {
+    fs.ensureDirSync("docs/js");
+    fs.ensureDirSync("docs/css");
 
     // imerss-viz-lib.js contains just upstream libraries we depend on, to support reasonably easy deploy of "new" framework
     const libJsHash = filesToContentHash(buildIndex.libSource, ".js");
@@ -254,7 +261,12 @@ const buildStory = async function (buildIndex) {
 
 };
 
-const buildFromFiles = async function (buildIndex) {
+/**
+ * Build the bundle of the older visualisations driven by .lz4 files, imerss-viz-all
+ * @param {Object} buildIndex - The build index
+ * @return {Promise} A promise which resolves once the bundle is written
+ */
+const buildLegacy = async function (buildIndex) {
     const allOldFiles = buildIndex.libSource.concat(buildIndex.oldSource);
     console.log("allOldFiles ", allOldFiles);
 
@@ -262,7 +274,6 @@ const buildFromFiles = async function (buildIndex) {
     const allOldJsHash = fluid.extend({header: buildIndex.codeHeader}, oldJsHash, {footer: buildIndex.codeFooter});
     const minifiedAllOld = await minify(allOldJsHash, "imerss-viz-all.js");
 
-    fs.removeSync("docs");
     fs.ensureDirSync("docs/js");
     fs.writeFileSync("docs/js/imerss-viz-all.js", minifiedAllOld.code, "utf8");
     fs.writeFileSync("docs/js/imerss-viz-all.js.map", minifiedAllOld.map);
@@ -273,13 +284,18 @@ const buildFromFiles = async function (buildIndex) {
 
     fs.ensureDirSync("docs/css");
     fs.writeFileSync("docs/css/imerss-viz-all.css", allOldCssConcat);
+};
 
-    await buildStory(buildIndex);
-
+/**
+ * Copy into docs the stylesheets, images, fonts, data and pages which are served as they are. The pages ported to
+ * Infusion 6 are left to buildI6, so that those already hydrated are not overwritten by their minimal forms.
+ * @param {Object} buildIndex - The build index
+ */
+const copyStatic = function (buildIndex) {
     buildIndex.copy.forEach(function (oneCopy) {
-        copyDep(oneCopy.src, oneCopy.dest);
+        copyDep(oneCopy.src, oneCopy.dest, buildIndex.i6Pages);
     });
-    fluid.log("Copied " + (buildIndex.copy.length + 2) + " files to " + fs.realpathSync("docs"));
+    fluid.log("Copied " + buildIndex.copy.length + " sets of files to " + fs.realpathSync("docs"));
 };
 
 /**
@@ -298,21 +314,20 @@ const runNode = function (args) {
 };
 
 /**
- * Build into docs the pages of the visualisations ported to Infusion 6, already copied there from src/buildSource,
+ * Build into docs the pages of the visualisations ported to Infusion 6, copied there from src/buildSource,
  * where each is written as it is served from docs. Infusion 6's copyOut.js copies into docs/vendor the files of the
  * modules each page depends upon, from this checkout and from Infusion 6 - installed by npm, or as named by moduleOverrides.json5 - and writes docs/fluid-modules.json
- * locating them. Each page is then verified by its test, which checks that it renders identically in the browser
- * whether booted from its minimal form or from its hydrated form, and that its hydration is reversed exactly by
- * dehydrate.js. Finally each page is hydrated in place from its real data, with Infusion in its built form, so that it
+ * locating them. Finally each page is hydrated in place from its real data, with Infusion in its built form, so that it
  * shows its rendering, and holds the results of its queries of startup, before it boots - the page as written in
  * src/buildSource is recovered from it by dehydrate.js. Being a runnable application, a page is refused if any of its
  * components is rendered from a placeholder - see FLUID-7032.
+ * The other files a page refers to are copied by copyStatic, which must be run first.
  * @param {Object} buildIndex - The build index
- * @param {Boolean} verify - `false` if the pages are not to be verified
  */
-const buildI6 = function (buildIndex, verify) {
+const buildI6 = function (buildIndex) {
     // Infusion 6 as installed by npm, or the checkout named for it by moduleOverrides.json5
     const infusion6Dir = infusion6.dir();
+    buildIndex.i6Pages.forEach(page => copyDep("src/buildSource/" + page, "docs/" + page));
     const pages = buildIndex.i6Pages.map(page => path.join("docs", page));
     // The stylesheets of the Oregon State University site hosting the atlases refer to its theme's fonts and images,
     // which are served only there, and to forms of its fonts which are not held here
@@ -322,35 +337,70 @@ const buildI6 = function (buildIndex, verify) {
     // the built form in which they are hydrated
     runNode([path.join(infusion6Dir, "src/framework/server/copyOut.js"), ...pages, ...sources, "--framework", "boot"]);
     runNode([path.join(infusion6Dir, "src/framework/server/copyOut.js"), ...pages, ...sources, "--framework", "built"]);
-    if (verify) {
-        runNode(buildIndex.i6Verify);
-    }
     pages.forEach(page => runNode([path.join(infusion6Dir, "src/framework/server/hydrate.js"), page, "-o", page, "--framework", "built",
         "--no-placeholders"]));
 };
 
-fluid.setLogging(true);
-
-// Usage: node build.js [story|i6] [--no-verify]
-//   story        Build only the bundles from which Xetthecum's story map is built
-//   i6           Build only the pages ported to Infusion 6, into an existing docs
-//   --no-verify  Do not verify the pages ported to Infusion 6
-const mode = process.argv[2];
-const verify = !process.argv.includes("--no-verify");
-
-const build = async function (buildIndex) {
-    if (mode === "story") {
-        await buildStory(buildIndex);
-    } else if (mode === "i6") {
-        copyDep("src/buildSource/*.html", "docs/");
-        buildI6(buildIndex, verify);
+/**
+ * Verify the plant-pollinator atlas as already built into docs by buildI6, by its test, which checks that it renders
+ * identically in the browser whether booted from its minimal form or from its hydrated form, and that its hydration is
+ * reversed exactly by dehydrate.js. The test is given a temporary copy of the page's minimal form, beside the built page,
+ * which is left as it is.
+ * @param {Object} buildIndex - The build index
+ */
+const verifyI6 = function (buildIndex) {
+    const {page, test} = buildIndex.i6Verify;
+    const verifyPage = page.replace(/\.html$/, "-verify.html");
+    const verifyPath = path.join("docs", verifyPage);
+    if (fs.existsSync("docs/fluid-modules.json")) {
+        fs.copySync(path.join("src/buildSource", page), verifyPath);
+        try {
+            runNode([test, "docs", verifyPage]);
+        } finally {
+            fs.removeSync(verifyPath);
+        }
     } else {
-        await buildFromFiles(buildIndex);
-        buildI6(buildIndex, verify);
+        throw new Error("Nothing to verify in docs - run the step i6 first");
     }
 };
 
-build(buildIndex).then(null, function (error) {
+fluid.setLogging(true);
+
+// Usage: node build.js [step ...] [--no-verify]
+// Each step builds into an existing docs, leaving the output of the others alone. They are run in the order listed here:
+//   legacy       Build the bundle of the older visualisations driven by .lz4 files
+//   story        Build the bundles from which Xetthecum's story map is built
+//   copy         Copy the stylesheets, images, fonts, data and pages which are served as they are
+//   i6           Build the pages ported to Infusion 6
+//   verify       Verify the plant-pollinator atlas as built by i6, in a headless browser
+// With no step given, docs is removed and every step is run - other than verify, if --no-verify is given
+const steps = {
+    legacy: buildLegacy,
+    story: buildStory,
+    copy: copyStatic,
+    i6: buildI6,
+    verify: verifyI6
+};
+
+const build = async function (buildIndex, args) {
+    const requested = args.filter(arg => arg !== "--no-verify");
+    const unknown = requested.filter(arg => !Object.hasOwn(steps, arg));
+    if (unknown.length > 0) {
+        throw new Error("Unknown build step " + unknown.join(", ") + " - the steps are " + Object.keys(steps).join(", "));
+    }
+    const isFull = requested.length === 0;
+    if (isFull) {
+        fs.removeSync("docs");
+    }
+    const toRun = Object.keys(steps).filter(step => (isFull || requested.includes(step)) &&
+        !(step === "verify" && args.includes("--no-verify")));
+    for (const step of toRun) {
+        console.log("Build step: " + step);
+        await steps[step](buildIndex);
+    }
+};
+
+build(buildIndex, process.argv.slice(2)).then(null, function (error) {
     console.log(error);
     process.exitCode = 1;
 });
